@@ -41,10 +41,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
     cargarPerfilYGaleria();
   }
 
+  bool _debeMostrarRecordatorioPago(Map<String, dynamic>? perfil) {
+    if (perfil == null) return false;
+    final int planId = perfil['plan_id'] ?? 1;
+    if (planId <= 1) return false;
+    if (perfil['estado_pago'] == 'pendiente') return false;
+
+    final String? fechaStr = perfil['fecha_vencimiento_plan']?.toString();
+    if (fechaStr == null || fechaStr.isEmpty) return false;
+
+    final DateTime? fechaVenc = DateTime.tryParse(fechaStr.split('T')[0]);
+    if (fechaVenc == null) return false;
+
+    final DateTime hoy = DateTime.now();
+    final bool venceEsteMes =
+        fechaVenc.year == hoy.year && fechaVenc.month == hoy.month;
+    final bool estaDentroDelPlazo = hoy.day >= 1 && hoy.day <= 10;
+
+    return venceEsteMes && estaDentroDelPlazo;
+  }
+
   Future<void> cargarPerfilYGaleria() async {
     try {
       final urlPerfil = Uri.parse(
-        'https://guia-norte-backend.onrender.com/api/usuarios/${widget.usuarioId}/perfil',
+        'https://guia-norte-backend-q7ah.onrender.com/api/usuarios/${widget.usuarioId}/perfil',
       );
       final responsePerfil = await http.get(urlPerfil);
 
@@ -53,7 +73,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         if (mounted) setState(() => perfilData = data);
 
         final urlGaleria = Uri.parse(
-          'https://guia-norte-backend.onrender.com/api/perfiles/${data['id']}/galeria',
+          'https://guia-norte-backend-q7ah.onrender.com/api/perfiles/${data['id']}/galeria',
         );
         final responseGaleria = await http.get(urlGaleria);
 
@@ -63,7 +83,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
         // Cargar las notificaciones de actividad del negocio (suscriptores, reseñas, likes)
         final urlNotif = Uri.parse(
-          'https://guia-norte-backend.onrender.com/api/perfiles/${data['id']}/notificaciones-actividad',
+          'https://guia-norte-backend-q7ah.onrender.com/api/perfiles/${data['id']}/notificaciones-actividad',
         );
         final resNotif = await http.get(urlNotif);
         if (resNotif.statusCode == 200 && mounted) {
@@ -85,7 +105,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     http.put(
       Uri.parse(
-        'https://guia-norte-backend.onrender.com/api/perfiles/${perfilData!['id']}/notificaciones-actividad/leer',
+        'https://guia-norte-backend-q7ah.onrender.com/api/perfiles/${perfilData!['id']}/notificaciones-actividad/leer',
       ),
     );
 
@@ -232,7 +252,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
         await http.put(
           Uri.parse(
-            'https://guia-norte-backend.onrender.com/api/perfiles/${perfilData!['id']}/portada',
+            'https://guia-norte-backend-q7ah.onrender.com/api/perfiles/${perfilData!['id']}/portada',
           ),
           headers: {'Content-Type': 'application/json'},
           body: json.encode({'portada_url': secureUrl}),
@@ -288,7 +308,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
         final resp = await http.put(
           Uri.parse(
-            'https://guia-norte-backend.onrender.com/api/galeria/$fotoId',
+            'https://guia-norte-backend-q7ah.onrender.com/api/galeria/$fotoId',
           ),
           headers: {'Content-Type': 'application/json'},
           body: json.encode({'imagen_url': secureUrl}),
@@ -344,7 +364,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     try {
       final resp = await http.delete(
         Uri.parse(
-          'https://guia-norte-backend.onrender.com/api/galeria/$fotoId',
+          'https://guia-norte-backend-q7ah.onrender.com/api/galeria/$fotoId',
         ),
       );
       if (resp.statusCode == 200 && mounted) {
@@ -556,7 +576,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           Navigator.pop(ctx);
                           await http.post(
                             Uri.parse(
-                              'https://guia-norte-backend.onrender.com/api/perfiles/${perfilData!['id']}/solicitar-plan',
+                              'https://guia-norte-backend-q7ah.onrender.com/api/perfiles/${perfilData!['id']}/solicitar-plan',
                             ),
                             headers: {'Content-Type': 'application/json'},
                             body: json.encode({
@@ -639,7 +659,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
         final respBackend = await http.post(
           Uri.parse(
-            'https://guia-norte-backend.onrender.com/api/perfiles/${perfilData!['id']}/galeria',
+            'https://guia-norte-backend-q7ah.onrender.com/api/perfiles/${perfilData!['id']}/galeria',
           ),
           headers: {'Content-Type': 'application/json'},
           body: json.encode({'imagen_url': secureUrl, 'tipo': 'imagen'}),
@@ -719,7 +739,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
         final respBackend = await http.post(
           Uri.parse(
-            'https://guia-norte-backend.onrender.com/api/perfiles/${perfilData!['id']}/galeria',
+            'https://guia-norte-backend-q7ah.onrender.com/api/perfiles/${perfilData!['id']}/galeria',
           ),
           headers: {'Content-Type': 'application/json'},
           body: json.encode({'imagen_url': secureUrl, 'tipo': 'video'}),
@@ -773,8 +793,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         .where((n) => n['leida'] == false)
         .length;
 
-    final int diaDelMes = DateTime.now().day;
-    final bool mostrarAlertaRenovacion = planActual > 1 && diaDelMes <= 10;
+    final bool mostrarAlertaRenovacion = _debeMostrarRecordatorioPago(
+      perfilData,
+    );
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,

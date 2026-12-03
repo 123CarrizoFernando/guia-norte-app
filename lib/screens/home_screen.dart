@@ -11,6 +11,8 @@ import 'resultados_busqueda_screen.dart';
 import 'perfil_detalle_screen.dart';
 import 'admin_dashboard_screen.dart';
 import 'soporte_notificaciones_screen.dart';
+import 'login_screen.dart';
+import 'main_screen.dart';
 import '../main.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -222,6 +224,135 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       );
     }
+  }
+
+  void _onPresionarBotonMas() {
+    final user = FirebaseAuth.instance.currentUser;
+
+    // Si ya inició sesión, lo lleva directo a la pestaña "Mi Perfil"
+    if (user != null) {
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(builder: (_) => const MainScreen(initialIndex: 2)),
+        (route) => false,
+      );
+      return;
+    }
+
+    // Si es un usuario nuevo sin sesión, abre la mini guía de bienvenida
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(22, 20, 22, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.rocket_launch, color: Color(0xFF00B4D8), size: 28),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '¡Creá tu cuenta GRATIS en 1 minuto!',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              const ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: CircleAvatar(
+                  radius: 14,
+                  backgroundColor: Color(0xFF00B4D8),
+                  child: Text(
+                    '1',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+                title: Text('Ingresá con tu cuenta de Google en un toque.'),
+              ),
+              const ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: CircleAvatar(
+                  radius: 14,
+                  backgroundColor: Color(0xFF00B4D8),
+                  child: Text(
+                    '2',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+                title: Text(
+                  'Elegí si sos Cliente o si querés publicar tu Negocio / Oficio.',
+                ),
+              ),
+              const ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: CircleAvatar(
+                  radius: 14,
+                  backgroundColor: Color(0xFF00B4D8),
+                  child: Text(
+                    '3',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+                title: Text(
+                  'Cargá tus datos paso a paso y recibí consultas por WhatsApp.',
+                ),
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                height: 48,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF00B4D8),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(Icons.person_add_alt_1),
+                  label: const Text(
+                    'Comenzar Ahora (Gratis)',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                  ),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const LoginScreen()),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   IconData _obtenerIconoInteligente(String nombre) {
@@ -447,7 +578,7 @@ class _HomeScreenState extends State<HomeScreen> {
         titleSpacing: 0,
         title: Container(
           height: 40,
-          margin: const EdgeInsets.only(right: 16),
+          margin: const EdgeInsets.only(right: 8),
           decoration: BoxDecoration(
             color: isDark ? Colors.white : Colors.grey[200],
             borderRadius: BorderRadius.circular(20),
@@ -469,6 +600,27 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: Tooltip(
+              message: 'Crear cuenta o publicar mi negocio',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: _onPresionarBotonMas,
+                child: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF00B4D8),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.add, color: Colors.white, size: 24),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
       body: RefreshIndicator(
         color: Theme.of(context).primaryColor,

@@ -8,32 +8,45 @@ import 'package:url_launcher/url_launcher.dart';
 import 'perfil_detalle_screen.dart';
 
 class AdminNegociosScreen extends StatefulWidget {
-  const AdminNegociosScreen({super.key});
+  final String filtroInicial;
+
+  const AdminNegociosScreen({super.key, this.filtroInicial = 'todos'});
 
   @override
   State<AdminNegociosScreen> createState() => _AdminNegociosScreenState();
 }
 
 class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
+  static const String _baseUrl = 'https://guia-norte-backend-q7ah.onrender.com';
+
   List<dynamic> negocios = [];
   List<dynamic> negociosFiltrados = [];
   bool isLoading = true;
   final TextEditingController _searchController = TextEditingController();
-  String _filtroActual = 'todos';
+  late String _filtroActual;
+
+  // Selección múltiple para renovación masiva
+  bool _modoSeleccion = false;
+  final Set<int> _seleccionados = {};
 
   @override
   void initState() {
     super.initState();
+    _filtroActual = widget.filtroInicial;
     cargarNegocios();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   Future<void> cargarNegocios() async {
     setState(() => isLoading = true);
     try {
       final response = await http.get(
-        Uri.parse(
-          'https://guia-norte-backend-q7ah.onrender.com/api/admin/perfiles',
-        ),
+        Uri.parse('$_baseUrl/api/admin/perfiles'),
       );
       if (response.statusCode == 200) {
         setState(() {
@@ -41,11 +54,27 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
           _aplicarFiltros();
           isLoading = false;
         });
+      } else {
+        setState(() => isLoading = false);
       }
     } catch (e) {
       debugPrint("Error: $e");
       setState(() => isLoading = false);
     }
+  }
+
+  bool _venceEsteMes(Map<String, dynamic> n) {
+    final int planId = n['plan_id'] ?? 1;
+    if (planId <= 1) return false;
+
+    final String? fechaStr = n['fecha_vencimiento_plan']?.toString();
+    if (fechaStr == null || fechaStr.isEmpty) return false;
+
+    final DateTime? fechaVenc = DateTime.tryParse(fechaStr.split('T')[0]);
+    if (fechaVenc == null) return false;
+
+    final DateTime hoy = DateTime.now();
+    return fechaVenc.year == hoy.year && fechaVenc.month == hoy.month;
   }
 
   void _aplicarFiltros() {
@@ -64,7 +93,9 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
 
         if (!coincideTexto) return false;
 
-        if (_filtroActual == 'revision') {
+        if (_filtroActual == 'vencen_mes') {
+          return _venceEsteMes(n);
+        } else if (_filtroActual == 'revision') {
           return n['estado_cuenta'] == 'en_revision';
         } else if (_filtroActual == 'reportados') {
           return (n['total_reportes'] ?? 0) > 0;
@@ -80,12 +111,326 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
     });
   }
 
+  // ==========================================================
+  // RENOVAR PLAN MASIVAMENTE A LOS COMERCIOS TILDADOS
+  // ==========================================================
+  Future<void> _renovarSeleccionados() async {
+    if (_seleccionados.isEmpty) return;
+
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('🔄 Renovar Planes Seleccionados'),
+        content: Text(
+          '¿Confirmás renovar por un período más a los ${_seleccionados.length} comercio(s) tildados?\n\n'
+          '• Se extenderá su fecha de vencimiento.\n'
+          '• Se registrará el cobro en el Historial de Pagos.\n'
+          '• No se enviará notificación masiva al público.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.green.shade700,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Sí, Renovar Todos'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmar != true) return;
+
+    try {
+      final res = await http.put(
+        Uri.parse('$_baseUrl/api/admin/perfiles/renovar-masivo'),
+        headers: {'Content-Type': 'application/json'},
+        body: json.encode({'perfil_ids': _seleccionados.toList()}),
+      );
+
+      if (res.statusCode == 200 && mounted) {
+        final data = json.decode(res.body);
+        setState(() {
+          _seleccionados.clear();
+          _modoSeleccion = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '✅ Se renovaron ${data['renovados'] ?? 0} comercio(s) correctamente.',
+            ),
+            backgroundColor: Colors.green,
+          ),
+        );
+        await cargarNegocios();
+      } else if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error del servidor: ${res.body}'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error al renovar: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  // ==========================================================
+  // CREAR COMERCIO DIRECTAMENTE DESDE ADMIN (SIN LOGIN)
+  // ==========================================================
+  void _mostrarDialogoCrearComercio() {
+    final nombreComercialCtrl = TextEditingController();
+    final nombreDuenioCtrl = TextEditingController();
+    final emailDuenioCtrl = TextEditingController();
+    final telefonoCtrl = TextEditingController();
+    final direccionCtrl = TextEditingController();
+    final descripcionCtrl = TextEditingController();
+    final actividadCtrl = TextEditingController();
+    int planSeleccionado = 1;
+    bool guardando = false;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 20,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      '➕ Alta Rápida de Comercio (Admin)',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'El perfil quedará ACTIVO al instante. Si cargás el Gmail del dueño, cuando descargue la app heredará este perfil.',
+                      style: TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: nombreComercialCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Nombre del Comercio / Oficio *',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: telefonoCtrl,
+                      keyboardType: TextInputType.phone,
+                      decoration: const InputDecoration(
+                        labelText: 'WhatsApp / Teléfono (Ej: 5493873...) *',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: direccionCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Dirección (Ej: Tartagal, Centro)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: actividadCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Rubro / Actividad específica',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: descripcionCtrl,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: 'Descripción breve',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: nombreDuenioCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Nombre del Titular (Opcional)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: emailDuenioCtrl,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(
+                        labelText: 'Gmail del Dueño (Opcional)',
+                        hintText: 'Si lo dejás vacío se genera uno interno',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<int>(
+                      value: planSeleccionado,
+                      decoration: const InputDecoration(
+                        labelText: 'Plan Inicial',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 1,
+                          child: Text('Plan Básico (Gratis)'),
+                        ),
+                        DropdownMenuItem(value: 2, child: Text('Plan Medio')),
+                        DropdownMenuItem(
+                          value: 3,
+                          child: Text('Plan Premium (VIP)'),
+                        ),
+                      ],
+                      onChanged: (val) {
+                        if (val != null)
+                          setModalState(() => planSeleccionado = val);
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      height: 48,
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.amber,
+                          foregroundColor: Colors.black,
+                        ),
+                        icon: guardando
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.check),
+                        label: Text(
+                          guardando ? 'Creando...' : 'Crear y Publicar Ahora',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        onPressed: guardando
+                            ? null
+                            : () async {
+                                if (nombreComercialCtrl.text.trim().isEmpty ||
+                                    telefonoCtrl.text.trim().isEmpty) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Completá al menos Nombre y Teléfono.',
+                                      ),
+                                      backgroundColor: Colors.orange,
+                                    ),
+                                  );
+                                  return;
+                                }
+
+                                setModalState(() => guardando = true);
+                                try {
+                                  final res = await http.post(
+                                    Uri.parse('$_baseUrl/api/admin/perfiles'),
+                                    headers: {
+                                      'Content-Type': 'application/json',
+                                    },
+                                    body: json.encode({
+                                      'nombre_comercial': nombreComercialCtrl
+                                          .text
+                                          .trim(),
+                                      'nombre_duenio': nombreDuenioCtrl.text
+                                          .trim(),
+                                      'email_duenio': emailDuenioCtrl.text
+                                          .trim(),
+                                      'telefono_contacto': telefonoCtrl.text
+                                          .trim(),
+                                      'direccion': direccionCtrl.text.trim(),
+                                      'descripcion': descripcionCtrl.text
+                                          .trim(),
+                                      'actividad_especifica': actividadCtrl.text
+                                          .trim(),
+                                      'plan_id': planSeleccionado,
+                                      'periodo_pago': 'mensual',
+                                    }),
+                                  );
+
+                                  if (res.statusCode == 201 && mounted) {
+                                    Navigator.pop(sheetCtx);
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          '✅ Comercio creado y publicado con éxito.',
+                                        ),
+                                        backgroundColor: Colors.green,
+                                      ),
+                                    );
+                                    await cargarNegocios();
+                                  } else {
+                                    setModalState(() => guardando = false);
+                                    if (!mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Error al crear: ${res.body}',
+                                        ),
+                                        backgroundColor: Colors.red,
+                                      ),
+                                    );
+                                  }
+                                } catch (e) {
+                                  setModalState(() => guardando = false);
+                                  if (!mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Error de conexión: $e'),
+                                      backgroundColor: Colors.red,
+                                    ),
+                                  );
+                                }
+                              },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Future<void> _cambiarEstadoCuenta(int perfilId, String nuevoEstado) async {
     try {
       final res = await http.put(
-        Uri.parse(
-          'https://guia-norte-backend-q7ah.onrender.com/api/admin/perfiles/$perfilId/estado-cuenta',
-        ),
+        Uri.parse('$_baseUrl/api/admin/perfiles/$perfilId/estado-cuenta'),
         headers: {'Content-Type': 'application/json'},
         body: json.encode({'estado_cuenta': nuevoEstado}),
       );
@@ -157,9 +502,7 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
 
     try {
       final res = await http.post(
-        Uri.parse(
-          'https://guia-norte-backend-q7ah.onrender.com/api/admin/recordar-pagos',
-        ),
+        Uri.parse('$_baseUrl/api/admin/recordar-pagos'),
       );
       if (res.statusCode == 200 && mounted) {
         final data = json.decode(res.body);
@@ -208,9 +551,7 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
 
     try {
       final res = await http.post(
-        Uri.parse(
-          'https://guia-norte-backend-q7ah.onrender.com/api/admin/perfiles/${negocio['id']}/banear',
-        ),
+        Uri.parse('$_baseUrl/api/admin/perfiles/${negocio['id']}/banear'),
         headers: {'Content-Type': 'application/json'},
         body: json.encode({
           'motivo': 'Contenido inapropiado / Violación de normas',
@@ -257,9 +598,7 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
     final int perfilId = negocio['id'];
     try {
       final response = await http.put(
-        Uri.parse(
-          'https://guia-norte-backend-q7ah.onrender.com/api/admin/perfiles/$perfilId/plan',
-        ),
+        Uri.parse('$_baseUrl/api/admin/perfiles/$perfilId/plan'),
         headers: {'Content-Type': 'application/json'},
         body: json.encode({
           'plan_id': nuevoPlanId,
@@ -281,7 +620,7 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
           showDialog(
             context: context,
             builder: (ctx) => AlertDialog(
-              title: const Text('✅ Alta Confirmada'),
+              title: const Text('✅ Alta / Renovación Confirmada'),
               content: Text(
                 'Se activó el plan para "${negocio['nombre_comercial']}" (Vence: ${fechaVenc ?? "día 10"}).\n\n¿Quieres enviarle confirmación por WhatsApp?',
               ),
@@ -350,8 +689,6 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                 ),
               ),
               const SizedBox(height: 10),
-
-              // 1. INSPECCIONAR PERFIL COMPLETO
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
@@ -375,8 +712,6 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                 ),
               ),
               const SizedBox(height: 8),
-
-              // 2. REHABILITAR PERFIL Y LIMPIAR REPORTES (SI TIENE REPORTES O NO ESTÁ ACTIVO)
               if (estadoCuenta != 'activo' || reportes > 0) ...[
                 SizedBox(
                   width: double.infinity,
@@ -400,8 +735,6 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                 ),
                 const SizedBox(height: 8),
               ],
-
-              // 3. PONER EN SUSPENSIÓN TEMPORAL (SI ESTÁ ACTIVO)
               if (estadoCuenta != 'suspendido') ...[
                 SizedBox(
                   width: double.infinity,
@@ -423,7 +756,6 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                 ),
                 const SizedBox(height: 8),
               ],
-
               if (estadoPago == 'pendiente') ...[
                 const SizedBox(height: 8),
                 Container(
@@ -491,10 +823,9 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                   ),
                 ),
               ],
-
               const SizedBox(height: 14),
               const Text(
-                'Cambiar Plan Manualmente (Renueva mes hasta el día 10):',
+                'Cambiar / Renovar Plan Manualmente:',
                 style: TextStyle(
                   fontWeight: FontWeight.w600,
                   color: Colors.grey,
@@ -513,7 +844,7 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                 dense: true,
                 leading: const Icon(Icons.looks_two, color: Colors.blue),
                 title: const Text(
-                  'Activar Plan Medio (\$5.000 / mes - 10 Fotos)',
+                  'Activar / Renovar Plan Medio (\$5.000 / mes)',
                 ),
                 onTap: () {
                   Navigator.pop(sheetContext);
@@ -524,7 +855,7 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                 dense: true,
                 leading: const Icon(Icons.star, color: Colors.amber),
                 title: const Text(
-                  'Activar Plan Premium (\$20.000 / mes - 20 Fotos + 2 Videos)',
+                  'Activar / Renovar Plan Premium (\$20.000 / mes)',
                 ),
                 onTap: () {
                   Navigator.pop(sheetContext);
@@ -535,7 +866,7 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                 dense: true,
                 leading: const Icon(Icons.calendar_month, color: Colors.blue),
                 title: const Text(
-                  'Activar Plan MEDIO ANUAL (\$50.000 / 1 año)',
+                  'Activar / Renovar Plan MEDIO ANUAL (\$50.000 / 1 año)',
                 ),
                 onTap: () {
                   Navigator.pop(sheetContext);
@@ -549,7 +880,7 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                   color: Colors.purple,
                 ),
                 title: const Text(
-                  'Activar Plan PREMIUM ANUAL (\$200.000 / 1 año)',
+                  'Activar / Renovar Plan PREMIUM ANUAL (\$200.000 / 1 año)',
                 ),
                 onTap: () {
                   Navigator.pop(sheetContext);
@@ -557,8 +888,6 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                 },
               ),
               const Divider(),
-
-              // 4. BOTÓN DE BANEO PERMANENTE
               SizedBox(
                 width: double.infinity,
                 child: TextButton.icon(
@@ -585,12 +914,30 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final int cantVencenMes = negocios.where((n) => _venceEsteMes(n)).length;
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Moderación, Planes y Pagos'),
+        title: Text(
+          _modoSeleccion
+              ? '${_seleccionados.length} seleccionado(s)'
+              : 'Moderación, Planes y Pagos',
+        ),
         backgroundColor: Colors.amber,
         foregroundColor: Colors.black,
         actions: [
+          IconButton(
+            icon: Icon(_modoSeleccion ? Icons.close : Icons.checklist),
+            tooltip: _modoSeleccion
+                ? 'Cancelar selección'
+                : 'Seleccionar varios para renovar',
+            onPressed: () {
+              setState(() {
+                _modoSeleccion = !_modoSeleccion;
+                _seleccionados.clear();
+              });
+            },
+          ),
           IconButton(
             icon: const Icon(Icons.notifications_active),
             tooltip: 'Enviar recordatorio de pago del mes',
@@ -602,6 +949,27 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
           ),
         ],
       ),
+      floatingActionButton: _modoSeleccion && _seleccionados.isNotEmpty
+          ? FloatingActionButton.extended(
+              backgroundColor: Colors.green.shade700,
+              foregroundColor: Colors.white,
+              icon: const Icon(Icons.autorenew),
+              label: Text(
+                'Renovar (${_seleccionados.length})',
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+              onPressed: _renovarSeleccionados,
+            )
+          : FloatingActionButton.extended(
+              backgroundColor: Colors.amber,
+              foregroundColor: Colors.black,
+              icon: const Icon(Icons.add_business),
+              label: const Text(
+                'Nuevo Comercio',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              onPressed: _mostrarDialogoCrearComercio,
+            ),
       body: Column(
         children: [
           Padding(
@@ -630,6 +998,16 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                   selected: _filtroActual == 'todos',
                   onSelected: (_) {
                     setState(() => _filtroActual = 'todos');
+                    _aplicarFiltros();
+                  },
+                ),
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: Text('📅 Vencen este mes ($cantVencenMes)'),
+                  selected: _filtroActual == 'vencen_mes',
+                  selectedColor: Colors.deepOrange.shade100,
+                  onSelected: (_) {
+                    setState(() => _filtroActual = 'vencen_mes');
                     _aplicarFiltros();
                   },
                 ),
@@ -692,9 +1070,11 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                 : negociosFiltrados.isEmpty
                 ? const Center(child: Text('No hay perfiles en esta sección'))
                 : ListView.builder(
+                    padding: const EdgeInsets.only(bottom: 80),
                     itemCount: negociosFiltrados.length,
                     itemBuilder: (context, index) {
                       final n = negociosFiltrados[index];
+                      final int perfilId = n['id'];
                       final bool esPendiente = n['estado_pago'] == 'pendiente';
                       final String estadoCuenta =
                           n['estado_cuenta'] ?? 'activo';
@@ -722,14 +1102,38 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                                           : BorderSide.none)),
                         ),
                         child: ListTile(
-                          leading: CircleAvatar(
-                            backgroundImage: n['logo_url'] != null
-                                ? NetworkImage(n['logo_url'])
-                                : null,
-                            child: n['logo_url'] == null
-                                ? const Icon(Icons.store)
-                                : null,
-                          ),
+                          onTap: _modoSeleccion
+                              ? () {
+                                  setState(() {
+                                    if (_seleccionados.contains(perfilId)) {
+                                      _seleccionados.remove(perfilId);
+                                    } else {
+                                      _seleccionados.add(perfilId);
+                                    }
+                                  });
+                                }
+                              : null,
+                          leading: _modoSeleccion
+                              ? Checkbox(
+                                  value: _seleccionados.contains(perfilId),
+                                  onChanged: (checked) {
+                                    setState(() {
+                                      if (checked == true) {
+                                        _seleccionados.add(perfilId);
+                                      } else {
+                                        _seleccionados.remove(perfilId);
+                                      }
+                                    });
+                                  },
+                                )
+                              : CircleAvatar(
+                                  backgroundImage: n['logo_url'] != null
+                                      ? NetworkImage(n['logo_url'])
+                                      : null,
+                                  child: n['logo_url'] == null
+                                      ? const Icon(Icons.store)
+                                      : null,
+                                ),
                           title: Text(
                             n['nombre_comercial'] ?? 'Sin nombre',
                             style: const TextStyle(fontWeight: FontWeight.bold),
@@ -738,7 +1142,7 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Estado: ${estadoCuenta.toUpperCase()} • Plan: ${n['plan_nombre']}',
+                                'Estado: ${estadoCuenta.toUpperCase()} • Plan: ${n['plan_nombre'] ?? 'Básico'}',
                               ),
                               if (n['fecha_vencimiento_plan'] != null &&
                                   (n['plan_id'] ?? 1) > 1)
@@ -767,10 +1171,12 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                                 ),
                             ],
                           ),
-                          trailing: ElevatedButton(
-                            onPressed: () => _mostrarOpcionesDePlan(n),
-                            child: const Text('Revisar'),
-                          ),
+                          trailing: _modoSeleccion
+                              ? null
+                              : ElevatedButton(
+                                  onPressed: () => _mostrarOpcionesDePlan(n),
+                                  child: const Text('Revisar'),
+                                ),
                         ),
                       );
                     },

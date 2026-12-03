@@ -26,6 +26,7 @@ class _CrearPerfilScreenState extends State<CrearPerfilScreen> {
   bool _isLoading = false;
 
   String _tipoUsuario = 'comercio';
+  int _pasoActual = 0; // 0: Rubro, 1: Datos, 2: Contacto y Logo, 3: Plan
 
   final _nombreController = TextEditingController();
   final _actividadEspecificaController = TextEditingController();
@@ -35,10 +36,9 @@ class _CrearPerfilScreenState extends State<CrearPerfilScreen> {
   final _comprobanteController = TextEditingController();
 
   int _planSeleccionado = 1;
-  String _periodoPago = 'mensual'; // 'mensual' o 'anual'
+  String _periodoPago = 'mensual';
   String _metodoPagoSeleccionado = 'Transferencia Bancaria / Alias';
 
-  // ALIAS OFICIAL CONFIGURADO:
   static const String aliasTransferencia = 'ajeno.buzo.esmere.mp';
 
   List<dynamic> _categorias = [];
@@ -174,7 +174,6 @@ class _CrearPerfilScreenState extends State<CrearPerfilScreen> {
     return null;
   }
 
-  // GUARDA LA SESIÓN DEL CLIENTE Y REDIRIGE AL INICIO SIN PANTALLA EN BLANCO/NEGRO
   Future<void> _guardarComoClienteYEntrar() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt('profesional_id', widget.usuarioId);
@@ -190,9 +189,49 @@ class _CrearPerfilScreenState extends State<CrearPerfilScreen> {
     );
   }
 
-  Future<void> _guardarPerfil() async {
-    if (!_formKey.currentState!.validate()) return;
+  bool _validarPasoActual() {
+    if (_pasoActual == 0) {
+      if (_categoriaSeleccionada == null || _rubroSeleccionado == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Seleccioná una Categoría y un Rubro para continuar.',
+            ),
+            backgroundColor: Colors.orange,
+          ),
+        );
+        return false;
+      }
+    } else if (_pasoActual == 1) {
+      if (_nombreController.text.trim().isEmpty ||
+          _descripcionController.text.trim().isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Completá el nombre y una descripción breve de lo que ofrecés.',
+            ),
+            backgroundColor: Colors.orange,
+          ),
+        );
+        return false;
+      }
+    } else if (_pasoActual == 2) {
+      if (_telefonoController.text.trim().isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Ingresá tu número de WhatsApp para que los clientes puedan contactarte.',
+            ),
+            backgroundColor: Colors.orange,
+          ),
+        );
+        return false;
+      }
+    }
+    return true;
+  }
 
+  Future<void> _guardarPerfil() async {
     if (_rubroSeleccionado == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -202,7 +241,6 @@ class _CrearPerfilScreenState extends State<CrearPerfilScreen> {
       return;
     }
 
-    // PEDIR ACEPTACIÓN DE TÉRMINOS Y CONDICIONES ANTES DE CREAR EL PERFIL COMERCIAL
     final bool aceptoTerminos = await verificarYAceptarTerminos(
       context,
       forzarMostrar: true,
@@ -288,8 +326,48 @@ class _CrearPerfilScreenState extends State<CrearPerfilScreen> {
     }
   }
 
+  Widget _buildAyudaBox(String texto) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFE3F2FD),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFF90CAF9)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.lightbulb_outline,
+            color: Color(0xFF0077B6),
+            size: 20,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              texto,
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: Colors.black87,
+                height: 1.3,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final titulosPasos = [
+      'Paso 1 de 4: Tu Especialidad',
+      'Paso 2 de 4: Datos del Negocio',
+      'Paso 3 de 4: Contacto y Logo',
+      'Paso 4 de 4: Elegí tu Plan',
+    ];
+
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
@@ -436,8 +514,7 @@ class _CrearPerfilScreenState extends State<CrearPerfilScreen> {
                           backgroundColor: Colors.green,
                           foregroundColor: Colors.white,
                         ),
-                        onPressed:
-                            _guardarComoClienteYEntrar, // <-- CAMBIADO AQUÍ
+                        onPressed: _guardarComoClienteYEntrar,
                         child: const Text('Ir al Inicio'),
                       ),
                     ),
@@ -445,419 +522,462 @@ class _CrearPerfilScreenState extends State<CrearPerfilScreen> {
                 ),
               ),
             ] else ...[
+              // BARRA DE PROGRESO GUIADA
+              Text(
+                titulosPasos[_pasoActual],
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF0077B6),
+                ),
+              ),
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: LinearProgressIndicator(
+                  value: (_pasoActual + 1) / 4,
+                  minHeight: 8,
+                  backgroundColor: Colors.grey.shade200,
+                  color: const Color(0xFF00B4D8),
+                ),
+              ),
+              const SizedBox(height: 18),
+
               Form(
                 key: _formKey,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Center(
-                      child: GestureDetector(
-                        onTap: _seleccionarImagen,
-                        child: CircleAvatar(
-                          radius: 50,
-                          backgroundColor: Colors.grey[200],
-                          backgroundImage: _imagenBytes != null
-                              ? MemoryImage(_imagenBytes!)
-                              : null,
-                          child: _imagenBytes == null
-                              ? const Icon(
-                                  Icons.add_a_photo,
-                                  size: 40,
-                                  color: Colors.grey,
-                                )
-                              : null,
-                        ),
+                    // PASO 1: ESPECIALIDAD
+                    if (_pasoActual == 0) ...[
+                      _buildAyudaBox(
+                        'Elegí la categoría y el rubro donde querés que los vecinos de Tartagal te encuentren.',
                       ),
-                    ),
-                    const SizedBox(height: 24),
-
-                    const Text(
-                      'Tu Especialidad',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-
-                    DropdownButtonFormField<int>(
-                      isExpanded: true,
-                      decoration: InputDecoration(
-                        labelText: 'Categoría',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      initialValue: _categoriaSeleccionada,
-                      items: _categorias
-                          .map(
-                            (cat) => DropdownMenuItem<int>(
-                              value: cat['id'],
-                              child: Text(
-                                cat['nombre'],
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (val) {
-                        setState(() {
-                          _categoriaSeleccionada = val;
-                          _rubroSeleccionado = null;
-                          _servicioSeleccionado = null;
-                          _rubros = [];
-                          _servicios = [];
-                        });
-                        if (val != null) _fetchRubros(val);
-                      },
-                    ),
-                    const SizedBox(height: 16),
-
-                    DropdownButtonFormField<int>(
-                      isExpanded: true,
-                      decoration: InputDecoration(
-                        labelText: 'Rubro Principal',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      initialValue: _rubroSeleccionado,
-                      items: _rubros
-                          .map(
-                            (rubro) => DropdownMenuItem<int>(
-                              value: rubro['id'],
-                              child: Text(
-                                rubro['nombre'],
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: _rubros.isEmpty
-                          ? null
-                          : (val) {
-                              setState(() {
-                                _rubroSeleccionado = val;
-                                _servicioSeleccionado = null;
-                                _servicios = [];
-                              });
-                              if (val != null) _fetchServicios(val);
-                            },
-                    ),
-                    const SizedBox(height: 16),
-
-                    // CAMPO PARA QUE LA PERSONA ESCRIBA SU ACTIVIDAD ESPECÍFICA LIBREMENTE
-                    TextFormField(
-                      controller: _actividadEspecificaController,
-                      decoration: InputDecoration(
-                        labelText:
-                            'Actividad Específica / Especialidad (Opcional)',
-                        hintText: 'Ej: Tortillas a la parrilla, Reparación de Aires, Inglés infantil...',
-                        helperText: 'Puedes detallar exactamente tu oficio o especialidad',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 32),
-
-                    const Text(
-                      'Tus Datos',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-
-                    TextFormField(
-                      controller: _nombreController,
-                      decoration: InputDecoration(
-                        labelText: 'Nombre del Negocio / Profesional',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      validator: (val) => val!.isEmpty ? 'Requerido' : null,
-                    ),
-                    const SizedBox(height: 16),
-
-                    TextFormField(
-                      controller: _descripcionController,
-                      maxLines: 3,
-                      decoration: InputDecoration(
-                        labelText: 'Descripción de lo que ofreces',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      validator: (val) => val!.isEmpty ? 'Requerido' : null,
-                    ),
-                    const SizedBox(height: 16),
-
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: _telefonoController,
-                            keyboardType: TextInputType.phone,
-                            decoration: InputDecoration(
-                              labelText: 'WhatsApp',
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                            ),
-                            validator: (val) =>
-                                val!.isEmpty ? 'Requerido' : null,
+                      DropdownButtonFormField<int>(
+                        isExpanded: true,
+                        decoration: InputDecoration(
+                          labelText: 'Categoría *',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
                           ),
                         ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: TextFormField(
-                            controller: _direccionController,
-                            decoration: InputDecoration(
-                              labelText: 'Dirección / Barrio (Opcional)',
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
+                        value: _categoriaSeleccionada,
+                        items: _categorias
+                            .map(
+                              (cat) => DropdownMenuItem<int>(
+                                value: cat['id'],
+                                child: Text(
+                                  cat['nombre'],
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 32),
-
-                    const Text(
-                      'Elegir Plan',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
+                            )
+                            .toList(),
+                        onChanged: (val) {
+                          setState(() {
+                            _categoriaSeleccionada = val;
+                            _rubroSeleccionado = null;
+                            _servicioSeleccionado = null;
+                            _rubros = [];
+                            _servicios = [];
+                          });
+                          if (val != null) _fetchRubros(val);
+                        },
                       ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    DropdownButtonFormField<int>(
-                      initialValue: _planSeleccionado,
-                      decoration: InputDecoration(
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      items: const [
-                        DropdownMenuItem(
-                          value: 1,
-                          child: Text('Plan Básico (Gratis)'),
-                        ),
-                        DropdownMenuItem(
-                          value: 2,
-                          child: Text(
-                            'Plan Medio (\$5.000/mes o \$50.000/año)',
-                          ),
-                        ),
-                        DropdownMenuItem(
-                          value: 3,
-                          child: Text(
-                            'Plan Premium (\$20.000/mes o \$200.000/año)',
-                          ),
-                        ),
-                      ],
-                      onChanged: (val) =>
-                          setState(() => _planSeleccionado = val!),
-                    ),
-
-                    if (_planSeleccionado > 1) ...[
                       const SizedBox(height: 16),
-                      // SELECTOR DE MODALIDAD: MENSUAL (DÍA 10) O ANUAL
-                      Row(
-                        children: [
-                          Expanded(
-                            child: ChoiceChip(
-                              label: const Text('Pago Mensual'),
-                              selected: _periodoPago == 'mensual',
-                              onSelected: (_) =>
-                                  setState(() => _periodoPago = 'mensual'),
-                            ),
+                      DropdownButtonFormField<int>(
+                        isExpanded: true,
+                        decoration: InputDecoration(
+                          labelText: 'Rubro Principal *',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: ChoiceChip(
-                              label: const Text(
-                                '🔥 Pago Anual (2 meses gratis)',
-                              ),
-                              selected: _periodoPago == 'anual',
-                              onSelected: (_) =>
-                                  setState(() => _periodoPago = 'anual'),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFFF8E1),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: Colors.amber.shade700),
                         ),
+                        value: _rubroSeleccionado,
+                        items: _rubros
+                            .map(
+                              (rubro) => DropdownMenuItem<int>(
+                                value: rubro['id'],
+                                child: Text(
+                                  rubro['nombre'],
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: _rubros.isEmpty
+                            ? null
+                            : (val) {
+                                setState(() {
+                                  _rubroSeleccionado = val;
+                                  _servicioSeleccionado = null;
+                                  _servicios = [];
+                                });
+                                if (val != null) _fetchServicios(val);
+                              },
+                      ),
+                      const SizedBox(height: 16),
+                      TextFormField(
+                        controller: _actividadEspecificaController,
+                        decoration: InputDecoration(
+                          labelText:
+                              'Actividad Específica / Especialidad (Opcional)',
+                          hintText: 'Ej: Tortillas a la parrilla, Reparación de Aires...',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                      ),
+                    ],
+
+                    // PASO 2: DATOS DEL NEGOCIO
+                    if (_pasoActual == 1) ...[
+                      _buildAyudaBox(
+                        'Contanos cómo se llama tu negocio u oficio y qué hacés. Una buena descripción genera más consultas.',
+                      ),
+                      TextFormField(
+                        controller: _nombreController,
+                        decoration: InputDecoration(
+                          labelText: 'Nombre del Negocio / Profesional *',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      TextFormField(
+                        controller: _descripcionController,
+                        maxLines: 4,
+                        decoration: InputDecoration(
+                          labelText: 'Descripción de lo que ofrecés *',
+                          hintText: 'Ej: Atención de lunes a sábado, envíos a domicilio...',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                      ),
+                    ],
+
+                    // PASO 3: CONTACTO Y LOGO
+                    if (_pasoActual == 2) ...[
+                      _buildAyudaBox(
+                        'Subí tu logo o una foto tuya (opcional) y cargá tu WhatsApp para que puedan escribirte en un toque.',
+                      ),
+                      Center(
                         child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              _periodoPago == 'anual'
-                                  ? '💳 Pago Anual: ${_planSeleccionado == 2 ? "\$50.000" : "\$200.000"} (Cubre 12 meses)'
-                                  : '💳 Pago Mensual: ${_planSeleccionado == 2 ? "\$5.000" : "\$20.000"}',
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.black87,
+                            GestureDetector(
+                              onTap: _seleccionarImagen,
+                              child: CircleAvatar(
+                                radius: 48,
+                                backgroundColor: Colors.grey[200],
+                                backgroundImage: _imagenBytes != null
+                                    ? MemoryImage(_imagenBytes!)
+                                    : null,
+                                child: _imagenBytes == null
+                                    ? const Icon(
+                                        Icons.add_a_photo,
+                                        size: 36,
+                                        color: Colors.grey,
+                                      )
+                                    : null,
                               ),
                             ),
                             const SizedBox(height: 6),
                             const Text(
-                              '📌 Importante: El pago mensual cubre el mes en curso. Al iniciar el próximo mes, tienes del día 1 al 10 para abonar la renovación.',
+                              'Tocá para subir tu logo o foto',
                               style: TextStyle(
                                 fontSize: 12,
-                                color: Colors.black87,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            DropdownButtonFormField<String>(
-                              initialValue: _metodoPagoSeleccionado,
-                              decoration: InputDecoration(
-                                labelText: 'Método de Pago',
-                                filled: true,
-                                fillColor: Colors.white,
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                              ),
-                              items: const [
-                                DropdownMenuItem(
-                                  value: 'Transferencia Bancaria / Alias',
-                                  child: Text(
-                                    'Transferencia / Mercado Pago (Alias)',
-                                  ),
-                                ),
-                                DropdownMenuItem(
-                                  value:
-                                      'Efectivo / Rapipago / Cobro Presencial',
-                                  child: Text(
-                                    'Efectivo / Rapipago / Presencial',
-                                  ),
-                                ),
-                              ],
-                              onChanged: (val) => setState(
-                                () => _metodoPagoSeleccionado = val!,
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            if (_metodoPagoSeleccionado.contains(
-                              'Transferencia',
-                            ))
-                              Container(
-                                padding: const EdgeInsets.all(12),
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    const Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            'Alias para transferir:',
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: Colors.black54,
-                                            ),
-                                          ),
-                                          Text(
-                                            aliasTransferencia,
-                                            style: TextStyle(
-                                              fontSize: 16,
-                                              fontWeight: FontWeight.bold,
-                                              color: Colors.black,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(
-                                        Icons.copy,
-                                        color: Colors.blueAccent,
-                                      ),
-                                      onPressed: () {
-                                        Clipboard.setData(
-                                          const ClipboardData(
-                                            text: aliasTransferencia,
-                                          ),
-                                        );
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(
-                                              const SnackBar(
-                                                content: Text(
-                                                  'Alias copiado: ajeno.buzo.esmere.mp',
-                                                ),
-                                              ),
-                                            );
-                                      },
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            const SizedBox(height: 12),
-                            TextFormField(
-                              controller: _comprobanteController,
-                              style: const TextStyle(color: Colors.black),
-                              decoration: InputDecoration(
-                                labelText: 'Nº de Comprobante o Nombre del Titular que pagó',
-                                filled: true,
-                                fillColor: Colors.white,
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
+                                color: Colors.black54,
                               ),
                             ),
                           ],
                         ),
                       ),
-                    ],
-
-                    const SizedBox(height: 36),
-
-                    SizedBox(
-                      width: double.infinity,
-                      height: 50,
-                      child: ElevatedButton(
-                        onPressed: _isLoading ? null : _guardarPerfil,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.blueAccent,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
+                      const SizedBox(height: 20),
+                      TextFormField(
+                        controller: _telefonoController,
+                        keyboardType: TextInputType.phone,
+                        decoration: InputDecoration(
+                          labelText: 'WhatsApp *',
+                          hintText: 'Ej: 3873569838',
+                          prefixIcon: const Icon(Icons.phone),
+                          border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(10),
                           ),
                         ),
-                        child: _isLoading
-                            ? const CircularProgressIndicator(
-                                color: Colors.white,
-                              )
-                            : Text(
-                                _planSeleccionado == 1
-                                    ? 'Crear Perfil Comercial'
-                                    : 'Enviar Pago a Verificación y Crear Perfil',
+                      ),
+                      const SizedBox(height: 16),
+                      TextFormField(
+                        controller: _direccionController,
+                        decoration: InputDecoration(
+                          labelText: 'Dirección / Barrio (Opcional)',
+                          hintText: 'Ej: Centro, B° San Silvestre...',
+                          prefixIcon: const Icon(Icons.location_on_outlined),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                      ),
+                    ],
+
+                    // PASO 4: ELEGIR PLAN
+                    if (_pasoActual == 3) ...[
+                      _buildAyudaBox(
+                        'Podés empezar 100% GRATIS con el Plan Básico o elegir un plan destacado para aparecer primero.',
+                      ),
+                      DropdownButtonFormField<int>(
+                        value: _planSeleccionado,
+                        decoration: InputDecoration(
+                          labelText: 'Elegí tu Plan',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        items: const [
+                          DropdownMenuItem(
+                            value: 1,
+                            child: Text('Plan Básico (Gratis)'),
+                          ),
+                          DropdownMenuItem(
+                            value: 2,
+                            child: Text(
+                              'Plan Medio (\$5.000/mes o \$50.000/año)',
+                            ),
+                          ),
+                          DropdownMenuItem(
+                            value: 3,
+                            child: Text(
+                              'Plan Premium (\$20.000/mes o \$200.000/año)',
+                            ),
+                          ),
+                        ],
+                        onChanged: (val) =>
+                            setState(() => _planSeleccionado = val!),
+                      ),
+                      if (_planSeleccionado > 1) ...[
+                        const SizedBox(height: 16),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: ChoiceChip(
+                                label: const Text('Pago Mensual'),
+                                selected: _periodoPago == 'mensual',
+                                onSelected: (_) =>
+                                    setState(() => _periodoPago = 'mensual'),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: ChoiceChip(
+                                label: const Text('🔥 Anual (2 meses gratis)'),
+                                selected: _periodoPago == 'anual',
+                                onSelected: (_) =>
+                                    setState(() => _periodoPago = 'anual'),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFF8E1),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.amber.shade700),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _periodoPago == 'anual'
+                                    ? '💳 Pago Anual: ${_planSeleccionado == 2 ? "\$50.000" : "\$200.000"} (Cubre 12 meses)'
+                                    : '💳 Pago Mensual: ${_planSeleccionado == 2 ? "\$5.000" : "\$20.000"}',
                                 style: const TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.bold,
+                                  color: Colors.black87,
                                 ),
                               ),
-                      ),
+                              const SizedBox(height: 6),
+                              const Text(
+                                '📌 Importante: El pago mensual cubre el mes en curso. Al iniciar el próximo mes, tienes del día 1 al 10 para abonar la renovación.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.black87,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              DropdownButtonFormField<String>(
+                                value: _metodoPagoSeleccionado,
+                                decoration: InputDecoration(
+                                  labelText: 'Método de Pago',
+                                  filled: true,
+                                  fillColor: Colors.white,
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                ),
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'Transferencia Bancaria / Alias',
+                                    child: Text(
+                                      'Transferencia / Mercado Pago (Alias)',
+                                    ),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'Efectivo / Rapipago / Cobro Presencial',
+                                    child: Text(
+                                      'Efectivo / Rapipago / Presencial',
+                                    ),
+                                  ),
+                                ],
+                                onChanged: (val) => setState(
+                                  () => _metodoPagoSeleccionado = val!,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              if (_metodoPagoSeleccionado.contains(
+                                'Transferencia',
+                              ))
+                                Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      const Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              'Alias para transferir:',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.black54,
+                                              ),
+                                            ),
+                                            Text(
+                                              aliasTransferencia,
+                                              style: TextStyle(
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.bold,
+                                                color: Colors.black,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      IconButton(
+                                        icon: const Icon(
+                                          Icons.copy,
+                                          color: Colors.blueAccent,
+                                        ),
+                                        onPressed: () {
+                                          Clipboard.setData(
+                                            const ClipboardData(
+                                              text: aliasTransferencia,
+                                            ),
+                                          );
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                                const SnackBar(
+                                                  content: Text(
+                                                    'Alias copiado: ajeno.buzo.esmere.mp',
+                                                  ),
+                                                ),
+                                              );
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              const SizedBox(height: 12),
+                              TextFormField(
+                                controller: _comprobanteController,
+                                style: const TextStyle(color: Colors.black),
+                                decoration: InputDecoration(
+                                  labelText:
+                                      'Nº de Comprobante o Nombre del Titular',
+                                  filled: true,
+                                  fillColor: Colors.white,
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+
+                    const SizedBox(height: 28),
+
+                    // BOTONES DE NAVEGACIÓN ENTRE PASOS
+                    Row(
+                      children: [
+                        if (_pasoActual > 0) ...[
+                          Expanded(
+                            child: SizedBox(
+                              height: 48,
+                              child: OutlinedButton(
+                                onPressed: _isLoading
+                                    ? null
+                                    : () => setState(() => _pasoActual--),
+                                child: const Text('Atrás'),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                        ],
+                        Expanded(
+                          flex: 2,
+                          child: SizedBox(
+                            height: 48,
+                            child: ElevatedButton(
+                              onPressed: _isLoading
+                                  ? null
+                                  : () {
+                                      if (_pasoActual < 3) {
+                                        if (_validarPasoActual()) {
+                                          setState(() => _pasoActual++);
+                                        }
+                                      } else {
+                                        _guardarPerfil();
+                                      }
+                                    },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF00B4D8),
+                                foregroundColor: Colors.white,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              child: _isLoading
+                                  ? const CircularProgressIndicator(
+                                      color: Colors.white,
+                                    )
+                                  : Text(
+                                      _pasoActual < 3
+                                          ? 'Siguiente'
+                                          : (_planSeleccionado == 1
+                                                ? 'Crear Perfil Gratis'
+                                                : 'Enviar Pago y Crear Perfil'),
+                                      style: const TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
