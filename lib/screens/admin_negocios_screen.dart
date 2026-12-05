@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'dart:convert';
 
 import 'package:url_launcher/url_launcher.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'perfil_detalle_screen.dart';
 
@@ -109,6 +110,288 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
         return true;
       }).toList();
     });
+  }
+
+  // ==========================================================
+  // SUBIR LOGO, PORTADA O FOTO DE GALERÍA DESDE ADMIN
+  // ==========================================================
+  Future<String?> _subirImagenACloudinary() async {
+    final picker = ImagePicker();
+    final XFile? imagen = await picker.pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 75,
+    );
+    if (imagen == null) return null;
+
+    final bytes = await imagen.readAsBytes();
+    const cloudName = 'ymlcqawz';
+    final urlCloudinary = Uri.parse(
+      'https://api.cloudinary.com/v1_1/$cloudName/image/upload',
+    );
+    final request = http.MultipartRequest('POST', urlCloudinary)
+      ..fields['upload_preset'] = 'guia_norte_preset';
+    request.files.add(
+      http.MultipartFile.fromBytes('file', bytes, filename: imagen.name),
+    );
+
+    final response = await request.send();
+    if (response.statusCode == 200) {
+      final data = await response.stream.toBytes();
+      final jsonMap = json.decode(utf8.decode(data));
+      return jsonMap['secure_url'];
+    }
+    return null;
+  }
+
+  Future<void> _cargarFotoParaNegocio(
+    Map<String, dynamic> negocio,
+    String destino, // 'logo' | 'portada' | 'galeria'
+  ) async {
+    final int perfilId = negocio['id'];
+
+    try {
+      final secureUrl = await _subirImagenACloudinary();
+      if (secureUrl == null) return;
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Guardando imagen en el perfil...')),
+        );
+      }
+
+      http.Response resp;
+      if (destino == 'galeria') {
+        resp = await http.post(
+          Uri.parse('$_baseUrl/api/perfiles/$perfilId/galeria'),
+          headers: {'Content-Type': 'application/json'},
+          body: json.encode({'imagen_url': secureUrl, 'tipo': 'imagen'}),
+        );
+      } else if (destino == 'portada') {
+        resp = await http.put(
+          Uri.parse('$_baseUrl/api/perfiles/$perfilId/portada'),
+          headers: {'Content-Type': 'application/json'},
+          body: json.encode({'portada_url': secureUrl}),
+        );
+      } else {
+        resp = await http.put(
+          Uri.parse('$_baseUrl/api/admin/perfiles/$perfilId'),
+          headers: {'Content-Type': 'application/json'},
+          body: json.encode({'logo_url': secureUrl}),
+        );
+      }
+
+      if (!mounted) return;
+      if (resp.statusCode == 200 || resp.statusCode == 201) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('✅ Imagen cargada ($destino) con éxito.'),
+            backgroundColor: Colors.green,
+          ),
+        );
+        await cargarNegocios();
+      } else {
+        final err = json.decode(resp.body);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(err['error'] ?? 'No se pudo guardar la imagen'),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+      );
+    }
+  }
+
+  // ==========================================================
+  // EDITAR DATOS DE UN PERFIL DESDE ADMIN
+  // ==========================================================
+  void _mostrarDialogoEditarComercio(Map<String, dynamic> negocio) {
+    final nombreCtrl = TextEditingController(
+      text: negocio['nombre_comercial'] ?? '',
+    );
+    final telCtrl = TextEditingController(
+      text: negocio['telefono_contacto'] ?? '',
+    );
+    final dirCtrl = TextEditingController(text: negocio['direccion'] ?? '');
+    final actCtrl = TextEditingController(
+      text: negocio['actividad_especifica'] ?? '',
+    );
+    final descCtrl = TextEditingController(text: negocio['descripcion'] ?? '');
+    final webCtrl = TextEditingController(text: negocio['sitio_web'] ?? '');
+    final igCtrl = TextEditingController(text: negocio['instagram'] ?? '');
+    bool guardando = false;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 20,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      '✏️ Editar Perfil (Admin)',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: nombreCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Nombre Comercial',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: telCtrl,
+                      keyboardType: TextInputType.phone,
+                      decoration: const InputDecoration(
+                        labelText: 'WhatsApp / Teléfono',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: dirCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Dirección / Barrio',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: actCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Actividad Específica',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: descCtrl,
+                      maxLines: 3,
+                      decoration: const InputDecoration(
+                        labelText: 'Descripción',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: igCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Instagram (Opcional)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: webCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Sitio Web (Opcional)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      height: 46,
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.amber,
+                          foregroundColor: Colors.black,
+                        ),
+                        icon: const Icon(Icons.save),
+                        label: Text(
+                          guardando ? 'Guardando...' : 'Guardar Cambios',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        onPressed: guardando
+                            ? null
+                            : () async {
+                                setModalState(() => guardando = true);
+                                try {
+                                  final res = await http.put(
+                                    Uri.parse(
+                                      '$_baseUrl/api/admin/perfiles/${negocio['id']}',
+                                    ),
+                                    headers: {
+                                      'Content-Type': 'application/json',
+                                    },
+                                    body: json.encode({
+                                      'nombre_comercial': nombreCtrl.text
+                                          .trim(),
+                                      'telefono_contacto': telCtrl.text.trim(),
+                                      'direccion': dirCtrl.text.trim(),
+                                      'actividad_especifica': actCtrl.text
+                                          .trim(),
+                                      'descripcion': descCtrl.text.trim(),
+                                      'instagram': igCtrl.text.trim(),
+                                      'sitio_web': webCtrl.text.trim(),
+                                    }),
+                                  );
+                                  if (res.statusCode == 200 && mounted) {
+                                    Navigator.pop(sheetCtx);
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          '✅ Datos actualizados correctamente.',
+                                        ),
+                                        backgroundColor: Colors.green,
+                                      ),
+                                    );
+                                    await cargarNegocios();
+                                  } else {
+                                    setModalState(() => guardando = false);
+                                    if (!mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Error al guardar: ${res.body}',
+                                        ),
+                                        backgroundColor: Colors.red,
+                                      ),
+                                    );
+                                  }
+                                } catch (e) {
+                                  setModalState(() => guardando = false);
+                                  if (!mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Error de conexión: $e'),
+                                      backgroundColor: Colors.red,
+                                    ),
+                                  );
+                                }
+                              },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   // ==========================================================
@@ -313,8 +596,9 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                         ),
                       ],
                       onChanged: (val) {
-                        if (val != null)
+                        if (val != null) {
                           setModalState(() => planSeleccionado = val);
+                        }
                       },
                     ),
                     const SizedBox(height: 16),
@@ -663,7 +947,9 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
     final String estadoCuenta = negocio['estado_cuenta'] ?? 'activo';
     final int reportes = negocio['total_reportes'] ?? 0;
     final String metodoPago = negocio['metodo_pago'] ?? 'No especificado';
-    final String comprobante = negocio['comprobante_info'] ?? 'Sin detalle';
+    final String comprobante = (negocio['comprobante_info'] ?? '')
+        .toString()
+        .trim();
     final String periodo = (negocio['periodo_pago'] ?? 'mensual') == 'anual'
         ? 'ANUAL (12 meses)'
         : 'MENSUAL (Vence día 10 mes sig.)';
@@ -688,6 +974,17 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                   fontWeight: FontWeight.bold,
                 ),
               ),
+              if (comprobante.isNotEmpty && estadoPago != 'pendiente')
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    '🧾 Último comprobante: $comprobante ($metodoPago)',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Colors.blueGrey,
+                    ),
+                  ),
+                ),
               const SizedBox(height: 10),
               SizedBox(
                 width: double.infinity,
@@ -710,6 +1007,67 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                     );
                   },
                 ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.edit, color: Colors.indigo),
+                  label: const Text(
+                    '✏️ Editar Datos del Perfil',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  onPressed: () {
+                    Navigator.pop(sheetContext);
+                    _mostrarDialogoEditarComercio(negocio);
+                  },
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.account_circle, size: 18),
+                      label: const Text(
+                        '+ Logo',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                      onPressed: () {
+                        Navigator.pop(sheetContext);
+                        _cargarFotoParaNegocio(negocio, 'logo');
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.panorama, size: 18),
+                      label: const Text(
+                        '+ Portada',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                      onPressed: () {
+                        Navigator.pop(sheetContext);
+                        _cargarFotoParaNegocio(negocio, 'portada');
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.add_a_photo, size: 18),
+                      label: const Text(
+                        '+ Galería',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                      onPressed: () {
+                        Navigator.pop(sheetContext);
+                        _cargarFotoParaNegocio(negocio, 'galeria');
+                      },
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 8),
               if (estadoCuenta != 'activo' || reportes > 0) ...[
@@ -789,7 +1147,7 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                         style: const TextStyle(color: Colors.black87),
                       ),
                       Text(
-                        'Ref / Comprobante: $comprobante',
+                        'Ref / Comprobante: ${comprobante.isEmpty ? "Sin detalle" : comprobante}',
                         style: const TextStyle(
                           color: Colors.black,
                           fontWeight: FontWeight.bold,

@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'admin_negocios_screen.dart';
 import 'admin_categorias_screen.dart';
+import 'admin_simulacion_registro_screen.dart';
 
 class AdminDashboardScreen extends StatefulWidget {
   const AdminDashboardScreen({super.key});
@@ -63,7 +64,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         return;
       }
 
-      // Respaldo si /api/admin/stats aún no responde
       final resPerfiles = await http.get(
         Uri.parse('$_baseUrl/api/admin/perfiles'),
       );
@@ -83,7 +83,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     }
   }
 
-  // Modal para ver los últimos 50 pagos registrados en historial_pagos
+  // Modal para ver los últimos 50 pagos registrados con su comprobante
   Future<void> _mostrarHistorialPagos() async {
     showModalBottomSheet(
       context: context,
@@ -111,7 +111,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           Icon(Icons.receipt_long, color: Colors.green),
                           SizedBox(width: 8),
                           Text(
-                            'Historial de Pagos',
+                            'Historial de Pagos y Comprobantes',
                             style: TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.bold,
@@ -167,6 +167,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                                       : (p['plan_id'] == 2
                                             ? 'Medio'
                                             : 'Básico');
+                                  final comprobante = (p['comprobante'] ?? '')
+                                      .toString()
+                                      .trim();
 
                                   return ListTile(
                                     leading: CircleAvatar(
@@ -185,9 +188,31 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                                         fontWeight: FontWeight.bold,
                                       ),
                                     ),
-                                    subtitle: Text(
-                                      'Plan $planNombre (${p['periodo_pago'] ?? 'mensual'}) • $fecha\n${p['metodo_pago'] ?? ''}',
-                                      style: const TextStyle(fontSize: 12),
+                                    subtitle: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Plan $planNombre (${p['periodo_pago'] ?? 'mensual'}) • $fecha',
+                                          style: const TextStyle(fontSize: 12),
+                                        ),
+                                        Text(
+                                          'Método: ${p['metodo_pago'] ?? 'Admin'}',
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            color: Colors.grey,
+                                          ),
+                                        ),
+                                        if (comprobante.isNotEmpty)
+                                          Text(
+                                            '🧾 Comprobante: $comprobante',
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                              color: Colors.black87,
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                     trailing: Text(
                                       _formatearPesos(monto),
@@ -445,7 +470,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           await Navigator.push(
                             context,
                             MaterialPageRoute(
-                              builder: (context) => const AdminNegociosScreen(),
+                              builder: (context) => const AdminNegociosScreen(
+                                filtroInicial: 'vencen_mes',
+                              ),
                             ),
                           );
                           _cargarEstadisticas();
@@ -489,7 +516,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                             'Aprobar, Renovar y Crear Negocios',
                           ),
                           subtitle: const Text(
-                            'Gestionar planes, renovaciones masivas y altas manuales',
+                            'Gestionar planes, fotos, edición y renovaciones masivas',
                           ),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () async {
@@ -511,10 +538,33 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           ),
                           title: const Text('Ver Historial de Pagos'),
                           subtitle: const Text(
-                            'Últimos cobros y renovaciones registradas',
+                            'Últimos cobros, comprobantes y renovaciones',
                           ),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: _mostrarHistorialPagos,
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(
+                            Icons.science,
+                            color: Colors.deepPurple,
+                          ),
+                          title: const Text(
+                            'Simular Pantalla de Registro (Demo)',
+                          ),
+                          subtitle: const Text(
+                            'Mostrar cómo registrarse sin enviar datos reales',
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) =>
+                                    const AdminSimulacionRegistroScreen(),
+                              ),
+                            );
+                          },
                         ),
                         const Divider(height: 1),
                         ListTile(
