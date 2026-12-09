@@ -37,6 +37,7 @@ class _VentasScreenState extends State<VentasScreen> {
   List<dynamic> _ventas = [];
   bool _isLoading = true;
   int? _usuarioId;
+  int _cantReportadas = 0;
 
   bool get _esAdmin =>
       FirebaseAuth.instance.currentUser?.email == 'yoprogramador99@gmail.com';
@@ -58,7 +59,20 @@ class _VentasScreenState extends State<VentasScreen> {
     if (mounted) {
       setState(() => _usuarioId = prefs.getInt('profesional_id'));
     }
-    await _cargarVentas();
+    await Future.wait([_cargarVentas(), _cargarContadorReportadas()]);
+  }
+
+  Future<void> _cargarContadorReportadas() async {
+    if (!_esAdmin) return;
+    try {
+      final res = await http.get(
+        Uri.parse('$_baseUrl/api/admin/ventas-reportadas'),
+      );
+      if (res.statusCode == 200 && mounted) {
+        final List<dynamic> lista = json.decode(res.body);
+        setState(() => _cantReportadas = lista.length);
+      }
+    } catch (_) {}
   }
 
   String _formatearPrecio(dynamic raw) {
@@ -81,7 +95,7 @@ class _VentasScreenState extends State<VentasScreen> {
   }
 
   Future<void> _cargarVentas() async {
-    setState(() => _isLoading = true);
+    if (mounted) setState(() => _isLoading = true);
     try {
       final params = <String, String>{};
       if (_categoriaActual != 'Todas') params['categoria'] = _categoriaActual;
@@ -143,6 +157,138 @@ class _VentasScreenState extends State<VentasScreen> {
       'https://wa.me/$tel?text=${Uri.encodeComponent(msg)}',
     );
     await launchUrl(url, mode: LaunchMode.externalApplication);
+  }
+
+  // ==========================================================
+  // PANEL ADMIN: VER Y MODERAR VENTAS REPORTADAS U OCULTAS
+  // ==========================================================
+  Future<void> _mostrarVentasReportadasAdmin() async {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (modalCtx, setModalState) {
+            return SizedBox(
+              height: MediaQuery.of(context).size.height * 0.72,
+              child: FutureBuilder<http.Response>(
+                future: http.get(
+                  Uri.parse('$_baseUrl/api/admin/ventas-reportadas'),
+                ),
+                builder: (_, snap) {
+                  if (snap.connectionState == ConnectionState.waiting) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  final List<dynamic> reportadas =
+                      (snap.hasData && snap.data!.statusCode == 200)
+                      ? json.decode(snap.data!.body)
+                      : [];
+
+                  return Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      children: [
+                        const Text(
+                          '🚩 Ventas Reportadas (Admin)',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Tocá un aviso para verlo completo, o limpiá/borrá directo.',
+                          style: TextStyle(fontSize: 12, color: Colors.grey),
+                        ),
+                        const Divider(),
+                        if (reportadas.isEmpty)
+                          const Expanded(
+                            child: Center(
+                              child: Text(
+                                'No hay publicaciones de ventas reportadas.',
+                              ),
+                            ),
+                          )
+                        else
+                          Expanded(
+                            child: ListView.separated(
+                              itemCount: reportadas.length,
+                              separatorBuilder: (_, __) =>
+                                  const Divider(height: 1),
+                              itemBuilder: (_, i) {
+                                final v = reportadas[i];
+                                return ListTile(
+                                  title: Text(
+                                    '#${v['id']} • ${v['titulo'] ?? ''}',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    '🚩 ${v['total_reportes'] ?? 0} reporte(s) • Estado: ${(v['estado'] ?? '').toString().toUpperCase()}\n'
+                                    'Vendedor: ${v['vendedor_nombre'] ?? 'Vecino'} • Tel: ${v['telefono_contacto'] ?? ''}',
+                                  ),
+                                  isThreeLine: true,
+                                  onTap: () {
+                                    Navigator.pop(ctx);
+                                    _mostrarDetalleVenta(v);
+                                  },
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      IconButton(
+                                        tooltip: 'Limpiar reportes y activar',
+                                        icon: const Icon(
+                                          Icons.check_circle,
+                                          color: Colors.green,
+                                        ),
+                                        onPressed: () async {
+                                          await http.put(
+                                            Uri.parse(
+                                              '$_baseUrl/api/admin/ventas/${v['id']}/limpiar-reportes',
+                                            ),
+                                          );
+                                          setModalState(() {});
+                                          await _cargarVentas();
+                                          await _cargarContadorReportadas();
+                                        },
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Borrar publicación',
+                                        icon: const Icon(
+                                          Icons.delete_outline,
+                                          color: Colors.red,
+                                        ),
+                                        onPressed: () async {
+                                          await http.delete(
+                                            Uri.parse(
+                                              '$_baseUrl/api/ventas/${v['id']}',
+                                            ),
+                                          );
+                                          setModalState(() {});
+                                          await _cargarVentas();
+                                          await _cargarContadorReportadas();
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   // ==========================================================
@@ -359,7 +505,7 @@ class _VentasScreenState extends State<VentasScreen> {
                         const SizedBox(width: 10),
                         Expanded(
                           child: DropdownButtonFormField<String>(
-                            value: catElegida,
+                            initialValue: catElegida,
                             decoration: const InputDecoration(
                               labelText: 'Categoría',
                               border: OutlineInputBorder(),
@@ -526,7 +672,9 @@ class _VentasScreenState extends State<VentasScreen> {
                                   );
 
                                   if (res.statusCode == 201 && mounted) {
-                                    Navigator.pop(sheetCtx);
+                                    if (sheetCtx.mounted) {
+                                      Navigator.pop(sheetCtx);
+                                    }
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       const SnackBar(
                                         content: Text(
@@ -580,6 +728,8 @@ class _VentasScreenState extends State<VentasScreen> {
     final fotos = _extraerFotos(venta['fotos']);
     final bool esDestacado = venta['destacado'] == true;
     final bool esMia = _usuarioId != null && venta['usuario_id'] == _usuarioId;
+    final int reportes =
+        int.tryParse(venta['total_reportes']?.toString() ?? '0') ?? 0;
 
     showModalBottomSheet(
       context: context,
@@ -660,6 +810,25 @@ class _VentasScreenState extends State<VentasScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            if (_esAdmin && reportes > 0)
+                              Container(
+                                width: double.infinity,
+                                margin: const EdgeInsets.only(bottom: 12),
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: Colors.red.shade50,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: Colors.red),
+                                ),
+                                child: Text(
+                                  '🚩 Aviso #${venta['id']} tiene $reportes reporte(s) • Estado: ${(venta['estado'] ?? 'activo').toString().toUpperCase()}',
+                                  style: TextStyle(
+                                    color: Colors.red.shade800,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                              ),
                             Row(
                               children: [
                                 Container(
@@ -730,11 +899,13 @@ class _VentasScreenState extends State<VentasScreen> {
                                   color: Colors.grey,
                                 ),
                                 const SizedBox(width: 4),
-                                Text(
-                                  '${venta['barrio'] ?? 'Tartagal'} • Publicado por ${venta['vendedor_nombre'] ?? 'Vecino'}',
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    color: Colors.grey,
+                                Expanded(
+                                  child: Text(
+                                    '${venta['barrio'] ?? 'Tartagal'} • Publicado por ${venta['vendedor_nombre'] ?? 'Vecino'}',
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: Colors.grey,
+                                    ),
                                   ),
                                 ),
                               ],
@@ -790,8 +961,38 @@ class _VentasScreenState extends State<VentasScreen> {
                             ),
                             const SizedBox(height: 10),
 
-                            // ACCIONES DE ADMIN O DUEÑO
+                            // ACCIONES DE ADMIN O REPORTAR
                             if (_esAdmin) ...[
+                              if (reportes > 0 || venta['estado'] == 'oculto')
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: SizedBox(
+                                    width: double.infinity,
+                                    child: ElevatedButton.icon(
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: Colors.green.shade700,
+                                        foregroundColor: Colors.white,
+                                      ),
+                                      icon: const Icon(Icons.check_circle),
+                                      label: const Text(
+                                        'Limpiar Reportes y Mantener Activo',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                      onPressed: () async {
+                                        await http.put(
+                                          Uri.parse(
+                                            '$_baseUrl/api/admin/ventas/${venta['id']}/limpiar-reportes',
+                                          ),
+                                        );
+                                        if (ctx.mounted) Navigator.pop(ctx);
+                                        await _cargarVentas();
+                                        await _cargarContadorReportadas();
+                                      },
+                                    ),
+                                  ),
+                                ),
                               Row(
                                 children: [
                                   Expanded(
@@ -819,8 +1020,7 @@ class _VentasScreenState extends State<VentasScreen> {
                                             'destacado': !esDestacado,
                                           }),
                                         );
-                                        if (!mounted) return;
-                                        Navigator.pop(ctx);
+                                        if (ctx.mounted) Navigator.pop(ctx);
                                         await _cargarVentas();
                                       },
                                     ),
@@ -838,9 +1038,9 @@ class _VentasScreenState extends State<VentasScreen> {
                                           '$_baseUrl/api/ventas/${venta['id']}',
                                         ),
                                       );
-                                      if (!mounted) return;
-                                      Navigator.pop(ctx);
+                                      if (ctx.mounted) Navigator.pop(ctx);
                                       await _cargarVentas();
+                                      await _cargarContadorReportadas();
                                     },
                                   ),
                                 ],
@@ -862,8 +1062,8 @@ class _VentasScreenState extends State<VentasScreen> {
                                         '$_baseUrl/api/ventas/${venta['id']}/reportar',
                                       ),
                                     );
+                                    if (ctx.mounted) Navigator.pop(ctx);
                                     if (!mounted) return;
-                                    Navigator.pop(ctx);
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       const SnackBar(
                                         content: Text(
@@ -1038,6 +1238,16 @@ class _VentasScreenState extends State<VentasScreen> {
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         actions: [
+          if (_esAdmin)
+            IconButton(
+              tooltip: 'Ver ventas reportadas',
+              icon: Badge(
+                isLabelVisible: _cantReportadas > 0,
+                label: Text('$_cantReportadas'),
+                child: const Icon(Icons.flag, color: Colors.red),
+              ),
+              onPressed: _mostrarVentasReportadasAdmin,
+            ),
           TextButton.icon(
             onPressed: _mostrarMisPublicaciones,
             icon: const Icon(Icons.inventory_2_outlined, size: 18),
@@ -1063,6 +1273,7 @@ class _VentasScreenState extends State<VentasScreen> {
             child: TextField(
               controller: _searchCtrl,
               textInputAction: TextInputAction.search,
+              onChanged: (_) => setState(() {}),
               onSubmitted: (_) => _cargarVentas(),
               decoration: InputDecoration(
                 hintText: 'Buscar motos, celulares, muebles, alquileres...',
@@ -1072,6 +1283,7 @@ class _VentasScreenState extends State<VentasScreen> {
                         icon: const Icon(Icons.clear),
                         onPressed: () {
                           _searchCtrl.clear();
+                          setState(() {});
                           _cargarVentas();
                         },
                       )
@@ -1118,7 +1330,12 @@ class _VentasScreenState extends State<VentasScreen> {
           // GRILLA DE PRODUCTOS
           Expanded(
             child: RefreshIndicator(
-              onRefresh: _cargarVentas,
+              onRefresh: () async {
+                await Future.wait([
+                  _cargarVentas(),
+                  _cargarContadorReportadas(),
+                ]);
+              },
               child: _isLoading
                   ? const Center(child: CircularProgressIndicator())
                   : _ventas.isEmpty
@@ -1154,6 +1371,11 @@ class _VentasScreenState extends State<VentasScreen> {
                         final v = _ventas[i];
                         final fotos = _extraerFotos(v['fotos']);
                         final bool destacado = v['destacado'] == true;
+                        final int reportes =
+                            int.tryParse(
+                              v['total_reportes']?.toString() ?? '0',
+                            ) ??
+                            0;
 
                         return GestureDetector(
                           onTap: () => _mostrarDetalleVenta(v),
@@ -1162,12 +1384,16 @@ class _VentasScreenState extends State<VentasScreen> {
                               color: Theme.of(context).cardColor,
                               borderRadius: BorderRadius.circular(14),
                               border: Border.all(
-                                color: destacado
-                                    ? Colors.amber
-                                    : (isDark
-                                          ? Colors.white12
-                                          : Colors.black12),
-                                width: destacado ? 2 : 1,
+                                color: (_esAdmin && reportes > 0)
+                                    ? Colors.red
+                                    : (destacado
+                                          ? Colors.amber
+                                          : (isDark
+                                                ? Colors.white12
+                                                : Colors.black12)),
+                                width: ((_esAdmin && reportes > 0) || destacado)
+                                    ? 2
+                                    : 1,
                               ),
                             ),
                             clipBehavior: Clip.antiAlias,
@@ -1192,6 +1418,30 @@ class _VentasScreenState extends State<VentasScreen> {
                                             Icons.image_outlined,
                                             size: 40,
                                             color: Colors.grey,
+                                          ),
+                                        ),
+                                      if (_esAdmin && reportes > 0)
+                                        Positioned(
+                                          top: 6,
+                                          right: 6,
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: Colors.red,
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              '🚩 $reportes',
+                                              style: const TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.bold,
+                                                color: Colors.white,
+                                              ),
+                                            ),
                                           ),
                                         ),
                                       if (destacado)

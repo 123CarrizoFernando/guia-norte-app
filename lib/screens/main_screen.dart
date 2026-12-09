@@ -52,9 +52,14 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   // ==========================================
-  // ABRIR PERFIL AL TOCAR UNA NOTIFICACIÓN PUSH
+  // ABRIR PERFIL O VENTAS AL TOCAR UNA NOTIFICACIÓN PUSH
   // ==========================================
   Future<void> _abrirPerfilDesdeNotificacion(RemoteMessage message) async {
+    if (message.data['tipo'] == 'venta_reportada') {
+      if (mounted) _onItemTapped(1);
+      return;
+    }
+
     final perfilId = message.data['perfil_id'];
     if (perfilId == null || perfilId.toString().trim().isEmpty) return;
 
@@ -130,22 +135,29 @@ class _MainScreenState extends State<MainScreen> {
       if (!mounted) return;
       final titulo = message.notification?.title ?? 'Nueva notificación';
       final cuerpo = message.notification?.body ?? '';
+      final esVentaReportada = message.data['tipo'] == 'venta_reportada';
       final tienePerfil =
           message.data['perfil_id'] != null &&
           message.data['perfil_id'].toString().isNotEmpty &&
-          message.data['tipo'] != 'venta_reportada';
+          !esVentaReportada;
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('$titulo\n$cuerpo'),
           duration: const Duration(seconds: 6),
-          action: tienePerfil
+          action: esVentaReportada
               ? SnackBarAction(
-                  label: 'VER PERFIL',
+                  label: 'VER VENTAS',
                   textColor: Colors.amber,
-                  onPressed: () => _abrirPerfilDesdeNotificacion(message),
+                  onPressed: () => _onItemTapped(1),
                 )
-              : null,
+              : (tienePerfil
+                    ? SnackBarAction(
+                        label: 'VER PERFIL',
+                        textColor: Colors.amber,
+                        onPressed: () => _abrirPerfilDesdeNotificacion(message),
+                      )
+                    : null),
         ),
       );
     });

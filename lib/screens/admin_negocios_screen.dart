@@ -136,6 +136,45 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
   }
 
   // ==========================================================
+  // CAMBIAR POSICIÓN EN LA VITRINA VIP DEL INICIO
+  // ==========================================================
+  Future<void> _cambiarOrdenVip(int perfilId, int posicion) async {
+    try {
+      final res = await http.put(
+        Uri.parse('$_baseUrl/api/admin/perfiles/$perfilId'),
+        headers: {'Content-Type': 'application/json'},
+        body: json.encode({'orden_vip': posicion}),
+      );
+
+      if (res.statusCode == 200 && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              posicion == 0
+                  ? '🔄 Posición cambiada a Rotativo automático.'
+                  : '📌 Fijado en la posición #$posicion de la Vitrina VIP.',
+            ),
+            backgroundColor: Colors.green,
+          ),
+        );
+        await cargarNegocios();
+      } else if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('No se pudo actualizar la posición: ${res.body}'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+      );
+    }
+  }
+
+  // ==========================================================
   // SUBIR LOGO, PORTADA O FOTO DE GALERÍA DESDE ADMIN
   // ==========================================================
   Future<String?> _subirImagenACloudinary() async {
@@ -1096,6 +1135,9 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
     final String periodo = (negocio['periodo_pago'] ?? 'mensual') == 'anual'
         ? 'ANUAL (12 meses)'
         : 'MENSUAL (Vence día 10 mes sig.)';
+    final int ordenVipActual =
+        int.tryParse(negocio['orden_vip']?.toString() ?? '0') ?? 0;
+    final bool esVip = (negocio['plan_id'] ?? 1) == 3;
 
     showModalBottomSheet(
       context: context,
@@ -1324,6 +1366,39 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                   ),
                 ),
               ],
+              const SizedBox(height: 14),
+              const Text(
+                '📌 Posición en Vitrina VIP (Inicio):',
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: Colors.grey,
+                ),
+              ),
+              if (!esVip)
+                const Padding(
+                  padding: EdgeInsets.only(top: 2, bottom: 4),
+                  child: Text(
+                    'Nota: se mostrará en la vitrina cuando tenga Plan Premium.',
+                    style: TextStyle(fontSize: 11, color: Colors.orange),
+                  ),
+                ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [0, 1, 2, 3, 4, 5].map((pos) {
+                  final bool activo = ordenVipActual == pos;
+                  return ChoiceChip(
+                    label: Text(pos == 0 ? 'Rotativo' : '#$pos'),
+                    selected: activo,
+                    selectedColor: Colors.amber,
+                    onSelected: (_) {
+                      Navigator.pop(sheetContext);
+                      _cambiarOrdenVip(negocio['id'], pos);
+                    },
+                  );
+                }).toList(),
+              ),
               const SizedBox(height: 14),
               const Text(
                 'Cambiar / Renovar Plan Manualmente:',
@@ -1588,6 +1663,8 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                         n['hora_cierre']?.toString(),
                         '',
                       );
+                      final int ordenVip =
+                          int.tryParse(n['orden_vip']?.toString() ?? '0') ?? 0;
 
                       return Card(
                         margin: const EdgeInsets.symmetric(
@@ -1653,6 +1730,15 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                               Text(
                                 'Estado: ${estadoCuenta.toUpperCase()} • Plan: ${n['plan_nombre'] ?? 'Básico'}',
                               ),
+                              if (ordenVip > 0)
+                                Text(
+                                  '📌 Fijo en Inicio VIP: #$ordenVip',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.deepPurple,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
                               if (hAp.isNotEmpty && hCi.isNotEmpty)
                                 Text(
                                   '🕒 Horario: $hAp a $hCi',

@@ -56,6 +56,29 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
+  List<dynamic> _ordenarDestacados(List<dynamic> lista) {
+    final vips = lista.where((p) => p['plan_id'] == 3).toList();
+
+    final fijos = vips.where((p) {
+      final orden = int.tryParse(p['orden_vip']?.toString() ?? '0') ?? 0;
+      return orden > 0;
+    }).toList();
+
+    fijos.sort((a, b) {
+      final oa = int.tryParse(a['orden_vip']?.toString() ?? '0') ?? 9999;
+      final ob = int.tryParse(b['orden_vip']?.toString() ?? '0') ?? 9999;
+      return oa.compareTo(ob);
+    });
+
+    final rotativos = vips.where((p) {
+      final orden = int.tryParse(p['orden_vip']?.toString() ?? '0') ?? 0;
+      return orden == 0;
+    }).toList();
+
+    rotativos.shuffle();
+    return [...fijos, ...rotativos];
+  }
+
   Future<void> _cargarDatos() async {
     await _cargarPreferenciasUsoCategorias();
     await _cargarCacheInstantaneo();
@@ -83,7 +106,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (destCache != null && destCache.isNotEmpty) {
       try {
         final List<dynamic> dataDest = json.decode(destCache);
-        destacados = dataDest.where((p) => p['plan_id'] == 3).toList();
+        destacados = _ordenarDestacados(dataDest);
       } catch (_) {}
     }
     if (mounted) setState(() {});
@@ -206,11 +229,7 @@ class _HomeScreenState extends State<HomeScreen> {
         await prefs.setString('cache_destacados_v1', response.body);
 
         final List<dynamic> perfilesTotales = json.decode(response.body);
-        final List<dynamic> vips = perfilesTotales
-            .where((p) => p['plan_id'] == 3)
-            .toList();
-        vips.shuffle(); // Exposición justa entre todos los VIP
-        setState(() => destacados = vips);
+        setState(() => destacados = _ordenarDestacados(perfilesTotales));
       }
     } catch (e) {
       debugPrint('Error cargando destacados: $e');
