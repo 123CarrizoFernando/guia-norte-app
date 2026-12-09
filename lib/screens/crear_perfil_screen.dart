@@ -26,7 +26,8 @@ class _CrearPerfilScreenState extends State<CrearPerfilScreen> {
   bool _isLoading = false;
 
   String _tipoUsuario = 'comercio';
-  int _pasoActual = 0; // 0: Rubro, 1: Datos, 2: Contacto y Logo, 3: Plan
+  int _pasoActual =
+      0; // 0: Rubro, 1: Datos, 2: Contacto, Horario y Logo, 3: Plan
 
   final _nombreController = TextEditingController();
   final _actividadEspecificaController = TextEditingController();
@@ -34,6 +35,10 @@ class _CrearPerfilScreenState extends State<CrearPerfilScreen> {
   final _telefonoController = TextEditingController();
   final _direccionController = TextEditingController();
   final _comprobanteController = TextEditingController();
+
+  // Horario de atención
+  String _horaApertura = '08:00';
+  String _horaCierre = '20:00';
 
   int _planSeleccionado = 1;
   String _periodoPago = 'mensual';
@@ -57,6 +62,18 @@ class _CrearPerfilScreenState extends State<CrearPerfilScreen> {
     super.initState();
     _fetchCategorias();
   }
+
+  TimeOfDay _parsearHora(String valor, TimeOfDay fallback) {
+    if (!valor.contains(':')) return fallback;
+    final partes = valor.split(':');
+    final h = int.tryParse(partes[0]);
+    final m = int.tryParse(partes[1]);
+    if (h == null || m == null) return fallback;
+    return TimeOfDay(hour: h, minute: m);
+  }
+
+  String _formatearHora(TimeOfDay t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
   Future<void> _fetchCategorias() async {
     try {
@@ -279,6 +296,8 @@ class _CrearPerfilScreenState extends State<CrearPerfilScreen> {
           'descripcion': _descripcionController.text.trim(),
           'telefono_contacto': _telefonoController.text.trim(),
           'direccion': _direccionController.text.trim(),
+          'hora_apertura': _horaApertura,
+          'hora_cierre': _horaCierre,
           'plan_id': 1,
           'plan_solicitado_id': _planSeleccionado,
           'periodo_pago': _periodoPago,
@@ -364,7 +383,7 @@ class _CrearPerfilScreenState extends State<CrearPerfilScreen> {
     final titulosPasos = [
       'Paso 1 de 4: Tu Especialidad',
       'Paso 2 de 4: Datos del Negocio',
-      'Paso 3 de 4: Contacto y Logo',
+      'Paso 3 de 4: Contacto, Horario y Logo',
       'Paso 4 de 4: Elegí tu Plan',
     ];
 
@@ -658,10 +677,10 @@ class _CrearPerfilScreenState extends State<CrearPerfilScreen> {
                       ),
                     ],
 
-                    // PASO 3: CONTACTO Y LOGO
+                    // PASO 3: CONTACTO, HORARIO Y LOGO
                     if (_pasoActual == 2) ...[
                       _buildAyudaBox(
-                        'Subí tu logo o una foto tuya (opcional) y cargá tu WhatsApp para que puedan escribirte en un toque.',
+                        'Subí tu logo o foto (opcional), cargá tu WhatsApp y elegí tu horario de atención.',
                       ),
                       Center(
                         child: Column(
@@ -718,6 +737,93 @@ class _CrearPerfilScreenState extends State<CrearPerfilScreen> {
                             borderRadius: BorderRadius.circular(10),
                           ),
                         ),
+                      ),
+                      const SizedBox(height: 18),
+                      const Text(
+                        'Horario de Atención',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 14,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.wb_sunny_outlined,
+                                size: 18,
+                              ),
+                              label: Text(
+                                'Abre: $_horaApertura',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              onPressed: () async {
+                                final elegida = await showTimePicker(
+                                  context: context,
+                                  initialTime: _parsearHora(
+                                    _horaApertura,
+                                    const TimeOfDay(hour: 8, minute: 0),
+                                  ),
+                                );
+                                if (elegida != null) {
+                                  setState(
+                                    () =>
+                                        _horaApertura = _formatearHora(elegida),
+                                  );
+                                }
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 14,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.nights_stay_outlined,
+                                size: 18,
+                              ),
+                              label: Text(
+                                'Cierra: $_horaCierre',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              onPressed: () async {
+                                final elegida = await showTimePicker(
+                                  context: context,
+                                  initialTime: _parsearHora(
+                                    _horaCierre,
+                                    const TimeOfDay(hour: 20, minute: 0),
+                                  ),
+                                );
+                                if (elegida != null) {
+                                  setState(
+                                    () => _horaCierre = _formatearHora(elegida),
+                                  );
+                                }
+                              },
+                            ),
+                          ),
+                        ],
                       ),
                     ],
 

@@ -9,10 +9,10 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 
 import 'home_screen.dart';
+import 'ventas_screen.dart';
 import 'login_screen.dart';
 import 'dashboard_screen.dart';
 import 'perfil_detalle_screen.dart';
-import 'soporte_notificaciones_screen.dart';
 import 'terminos_condiciones_dialog.dart';
 
 class MainScreen extends StatefulWidget {
@@ -40,7 +40,6 @@ class _MainScreenState extends State<MainScreen> {
     _verificarSesion();
     _configurarNotificaciones();
 
-    // Mostrar Términos y Condiciones la primera vez que abre la app tras instalarla
     WidgetsBinding.instance.addPostFrameCallback((_) {
       verificarYAceptarTerminos(context);
     });
@@ -53,7 +52,7 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   // ==========================================
-  // FUNCIÓN QUE ABRE EL PERFIL AL TOCAR LA NOTIFICACIÓN PUSH
+  // ABRIR PERFIL AL TOCAR UNA NOTIFICACIÓN PUSH
   // ==========================================
   Future<void> _abrirPerfilDesdeNotificacion(RemoteMessage message) async {
     final perfilId = message.data['perfil_id'];
@@ -84,7 +83,7 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   // ==========================================
-  // CONFIGURACIÓN DE NOTIFICACIONES PUSH Y LISTENERS DE CLIC
+  // CONFIGURACIÓN DE NOTIFICACIONES PUSH
   // ==========================================
   Future<void> _configurarNotificaciones() async {
     FirebaseMessaging messaging = FirebaseMessaging.instance;
@@ -96,21 +95,15 @@ class _MainScreenState extends State<MainScreen> {
     );
 
     if (settings.authorizationStatus == AuthorizationStatus.authorized) {
-      debugPrint('Permiso de notificaciones concedido.');
-
       if (!kIsWeb) {
         try {
           await messaging.subscribeToTopic('general');
-          debugPrint('Suscrito al tema: general');
 
-          // Si es tu cuenta de Administrador, suscribir al canal de alertas de altas y pagos
           final user = FirebaseAuth.instance.currentUser;
           if (user?.email == 'yoprogramador99@gmail.com') {
             await messaging.subscribeToTopic('admin_alertas');
-            debugPrint('Admin suscrito al tema: admin_alertas');
           }
 
-          // Escuchar por si inicias sesión como Admin unos segundos después
           FirebaseAuth.instance.authStateChanges().listen((User? u) async {
             if (u?.email == 'yoprogramador99@gmail.com') {
               await messaging.subscribeToTopic('admin_alertas');
@@ -122,7 +115,6 @@ class _MainScreenState extends State<MainScreen> {
       }
     }
 
-    // 1. Si la app estaba totalmente CERRADA y el usuario entró tocando la notificación:
     RemoteMessage? initialMessage = await messaging.getInitialMessage();
     if (initialMessage != null) {
       Future.delayed(const Duration(milliseconds: 600), () {
@@ -130,19 +122,18 @@ class _MainScreenState extends State<MainScreen> {
       });
     }
 
-    // 2. Si la app estaba en SEGUNDO PLANO (minimizada) y el usuario tocó la notificación:
     FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
       _abrirPerfilDesdeNotificacion(message);
     });
 
-    // 3. Si el usuario tiene la app ABIERTA en el momento que llega la notificación:
     FirebaseMessaging.onMessage.listen((RemoteMessage message) {
       if (!mounted) return;
       final titulo = message.notification?.title ?? 'Nueva notificación';
       final cuerpo = message.notification?.body ?? '';
       final tienePerfil =
           message.data['perfil_id'] != null &&
-          message.data['perfil_id'].toString().isNotEmpty;
+          message.data['perfil_id'].toString().isNotEmpty &&
+          message.data['tipo'] != 'venta_reportada';
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -172,7 +163,7 @@ class _MainScreenState extends State<MainScreen> {
   void _onItemTapped(int index) {
     setState(() {
       _currentIndex = index;
-      if (index == 2) {
+      if (index == 3) {
         _verificarSesion();
       }
     });
@@ -186,7 +177,7 @@ class _MainScreenState extends State<MainScreen> {
   void _onPageChanged(int index) {
     setState(() {
       _currentIndex = index;
-      if (index == 2) {
+      if (index == 3) {
         _verificarSesion();
       }
     });
@@ -209,11 +200,11 @@ class _MainScreenState extends State<MainScreen> {
 
     final List<Widget> pantallas = [
       const HomeScreen(),
+      const VentasScreen(),
       const FavoritosScreen(),
       profesionalId != null
           ? DashboardScreen(usuarioId: profesionalId!)
           : const LoginScreen(),
-      const SoporteNotificacionesScreen(), // <-- NUEVA PESTAÑA 4
     ];
 
     return Scaffold(
@@ -233,7 +224,16 @@ class _MainScreenState extends State<MainScreen> {
         type: BottomNavigationBarType.fixed,
         elevation: 10,
         items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.search), label: 'Buscar'),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.explore_outlined),
+            activeIcon: Icon(Icons.explore),
+            label: 'Inicio',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.local_offer_outlined),
+            activeIcon: Icon(Icons.local_offer),
+            label: 'Ventas',
+          ),
           BottomNavigationBarItem(
             icon: Icon(Icons.favorite_border),
             activeIcon: Icon(Icons.favorite),
@@ -244,11 +244,6 @@ class _MainScreenState extends State<MainScreen> {
             activeIcon: Icon(Icons.person),
             label: 'Mi Perfil',
           ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.help_outline),
-            activeIcon: Icon(Icons.support_agent),
-            label: 'Soporte',
-          ),
         ],
       ),
     );
@@ -256,7 +251,7 @@ class _MainScreenState extends State<MainScreen> {
 }
 
 // ==========================================
-// PANTALLA DE FAVORITOS (TEMA DINÁMICO)
+// PANTALLA DE FAVORITOS
 // ==========================================
 class FavoritosScreen extends StatelessWidget {
   const FavoritosScreen({super.key});
@@ -375,7 +370,7 @@ class FavoritosScreen extends StatelessWidget {
                           : null,
                     ),
                     title: Text(
-                      prof['nombre_comercial'],
+                      prof['nombre_comercial'] ?? 'Sin nombre',
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
                         color: Theme.of(context).textTheme.bodyLarge?.color,

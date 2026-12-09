@@ -43,6 +43,29 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
     super.dispose();
   }
 
+  String _normalizarHora(String? raw, String fallback) {
+    if (raw == null || raw.trim().isEmpty || !raw.contains(':')) {
+      return fallback;
+    }
+    final partes = raw.trim().split(':');
+    final h = int.tryParse(partes[0]);
+    final m = int.tryParse(partes[1]);
+    if (h == null || m == null) return fallback;
+    return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}';
+  }
+
+  TimeOfDay _parsearHora(String valor, TimeOfDay fallback) {
+    if (!valor.contains(':')) return fallback;
+    final partes = valor.split(':');
+    final h = int.tryParse(partes[0]);
+    final m = int.tryParse(partes[1]);
+    if (h == null || m == null) return fallback;
+    return TimeOfDay(hour: h, minute: m);
+  }
+
+  String _formatearHora(TimeOfDay t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
   Future<void> cargarNegocios() async {
     setState(() => isLoading = true);
     try {
@@ -207,7 +230,7 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
   }
 
   // ==========================================================
-  // EDITAR DATOS DE UN PERFIL DESDE ADMIN
+  // EDITAR DATOS Y HORARIOS DE UN PERFIL DESDE ADMIN
   // ==========================================================
   void _mostrarDialogoEditarComercio(Map<String, dynamic> negocio) {
     final nombreCtrl = TextEditingController(
@@ -223,6 +246,14 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
     final descCtrl = TextEditingController(text: negocio['descripcion'] ?? '');
     final webCtrl = TextEditingController(text: negocio['sitio_web'] ?? '');
     final igCtrl = TextEditingController(text: negocio['instagram'] ?? '');
+    String horaApertura = _normalizarHora(
+      negocio['hora_apertura']?.toString(),
+      '08:00',
+    );
+    String horaCierre = _normalizarHora(
+      negocio['hora_cierre']?.toString(),
+      '20:00',
+    );
     bool guardando = false;
 
     showModalBottomSheet(
@@ -247,7 +278,7 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const Text(
-                      '✏️ Editar Perfil (Admin)',
+                      '✏️ Editar Perfil y Horario (Admin)',
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.bold,
@@ -277,6 +308,63 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                         labelText: 'Dirección / Barrio',
                         border: OutlineInputBorder(),
                       ),
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Horario de Atención',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            icon: const Icon(Icons.wb_sunny_outlined, size: 18),
+                            label: Text('Abre: $horaApertura'),
+                            onPressed: () async {
+                              final elegida = await showTimePicker(
+                                context: ctx,
+                                initialTime: _parsearHora(
+                                  horaApertura,
+                                  const TimeOfDay(hour: 8, minute: 0),
+                                ),
+                              );
+                              if (elegida != null) {
+                                setModalState(
+                                  () => horaApertura = _formatearHora(elegida),
+                                );
+                              }
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            icon: const Icon(
+                              Icons.nights_stay_outlined,
+                              size: 18,
+                            ),
+                            label: Text('Cierra: $horaCierre'),
+                            onPressed: () async {
+                              final elegida = await showTimePicker(
+                                context: ctx,
+                                initialTime: _parsearHora(
+                                  horaCierre,
+                                  const TimeOfDay(hour: 20, minute: 0),
+                                ),
+                              );
+                              if (elegida != null) {
+                                setModalState(
+                                  () => horaCierre = _formatearHora(elegida),
+                                );
+                              }
+                            },
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 10),
                     TextField(
@@ -346,6 +434,8 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                                       'descripcion': descCtrl.text.trim(),
                                       'instagram': igCtrl.text.trim(),
                                       'sitio_web': webCtrl.text.trim(),
+                                      'hora_apertura': horaApertura,
+                                      'hora_cierre': horaCierre,
                                     }),
                                   );
                                   if (res.statusCode == 200 && mounted) {
@@ -353,7 +443,7 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       const SnackBar(
                                         content: Text(
-                                          '✅ Datos actualizados correctamente.',
+                                          '✅ Datos y horario actualizados correctamente.',
                                         ),
                                         backgroundColor: Colors.green,
                                       ),
@@ -471,7 +561,7 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
   }
 
   // ==========================================================
-  // CREAR COMERCIO DIRECTAMENTE DESDE ADMIN (SIN LOGIN)
+  // CREAR COMERCIO DIRECTAMENTE DESDE ADMIN (CON HORARIO)
   // ==========================================================
   void _mostrarDialogoCrearComercio() {
     final nombreComercialCtrl = TextEditingController();
@@ -481,6 +571,8 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
     final direccionCtrl = TextEditingController();
     final descripcionCtrl = TextEditingController();
     final actividadCtrl = TextEditingController();
+    String horaApertura = '08:00';
+    String horaCierre = '20:00';
     int planSeleccionado = 1;
     bool guardando = false;
 
@@ -543,6 +635,55 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                       ),
                     ),
                     const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            icon: const Icon(Icons.wb_sunny_outlined, size: 18),
+                            label: Text('Abre: $horaApertura'),
+                            onPressed: () async {
+                              final elegida = await showTimePicker(
+                                context: ctx,
+                                initialTime: _parsearHora(
+                                  horaApertura,
+                                  const TimeOfDay(hour: 8, minute: 0),
+                                ),
+                              );
+                              if (elegida != null) {
+                                setModalState(
+                                  () => horaApertura = _formatearHora(elegida),
+                                );
+                              }
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            icon: const Icon(
+                              Icons.nights_stay_outlined,
+                              size: 18,
+                            ),
+                            label: Text('Cierra: $horaCierre'),
+                            onPressed: () async {
+                              final elegida = await showTimePicker(
+                                context: ctx,
+                                initialTime: _parsearHora(
+                                  horaCierre,
+                                  const TimeOfDay(hour: 20, minute: 0),
+                                ),
+                              );
+                              if (elegida != null) {
+                                setModalState(
+                                  () => horaCierre = _formatearHora(elegida),
+                                );
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
                     TextField(
                       controller: actividadCtrl,
                       decoration: const InputDecoration(
@@ -579,7 +720,7 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<int>(
-                      value: planSeleccionado,
+                      initialValue: planSeleccionado,
                       decoration: const InputDecoration(
                         labelText: 'Plan Inicial',
                         border: OutlineInputBorder(),
@@ -660,6 +801,8 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                                           .trim(),
                                       'actividad_especifica': actividadCtrl.text
                                           .trim(),
+                                      'hora_apertura': horaApertura,
+                                      'hora_cierre': horaCierre,
                                       'plan_id': planSeleccionado,
                                       'periodo_pago': 'mensual',
                                     }),
@@ -1014,7 +1157,7 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                 child: OutlinedButton.icon(
                   icon: const Icon(Icons.edit, color: Colors.indigo),
                   label: const Text(
-                    '✏️ Editar Datos del Perfil',
+                    '✏️ Editar Datos y Horario del Perfil',
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                   onPressed: () {
@@ -1437,6 +1580,14 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                       final String estadoCuenta =
                           n['estado_cuenta'] ?? 'activo';
                       final int reportes = n['total_reportes'] ?? 0;
+                      final String hAp = _normalizarHora(
+                        n['hora_apertura']?.toString(),
+                        '',
+                      );
+                      final String hCi = _normalizarHora(
+                        n['hora_cierre']?.toString(),
+                        '',
+                      );
 
                       return Card(
                         margin: const EdgeInsets.symmetric(
@@ -1502,6 +1653,14 @@ class _AdminNegociosScreenState extends State<AdminNegociosScreen> {
                               Text(
                                 'Estado: ${estadoCuenta.toUpperCase()} • Plan: ${n['plan_nombre'] ?? 'Básico'}',
                               ),
+                              if (hAp.isNotEmpty && hCi.isNotEmpty)
+                                Text(
+                                  '🕒 Horario: $hAp a $hCi',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.teal,
+                                  ),
+                                ),
                               if (n['fecha_vencimiento_plan'] != null &&
                                   (n['plan_id'] ?? 1) > 1)
                                 Text(

@@ -28,7 +28,11 @@ class _EditarPerfilScreenState extends State<EditarPerfilScreen> {
   late TextEditingController _facebookController;
   late TextEditingController _sitioWebController;
 
-  // NUEVO: Listas y valores para cambiar Categoría, Rubro y Servicio
+  // Horarios de atención
+  String _horaApertura = '08:00';
+  String _horaCierre = '20:00';
+
+  // Listas y valores para cambiar Categoría, Rubro y Servicio
   List<dynamic> _categorias = [];
   List<dynamic> _rubros = [];
   List<dynamic> _servicios = [];
@@ -61,20 +65,50 @@ class _EditarPerfilScreenState extends State<EditarPerfilScreen> {
     _facebookController = TextEditingController(
       text: widget.perfilData['facebook'] ?? '',
     );
-
     _sitioWebController = TextEditingController(
       text: widget.perfilData['sitio_web'] ?? '',
     );
 
+    _horaApertura = _normalizarHora(
+      widget.perfilData['hora_apertura']?.toString(),
+      '08:00',
+    );
+    _horaCierre = _normalizarHora(
+      widget.perfilData['hora_cierre']?.toString(),
+      '20:00',
+    );
+
     _logoUrlExistente = widget.perfilData['logo_url'];
 
-    // Cargamos la especialidad actual si viene en perfilData
     _categoriaSeleccionada = widget.perfilData['categoria_id'];
     _rubroSeleccionado = widget.perfilData['rubro_id'];
     _servicioSeleccionado = widget.perfilData['servicio_id'];
 
     _inicializarSelectores();
   }
+
+  String _normalizarHora(String? raw, String fallback) {
+    if (raw == null || raw.trim().isEmpty || !raw.contains(':')) {
+      return fallback;
+    }
+    final partes = raw.trim().split(':');
+    final h = int.tryParse(partes[0]);
+    final m = int.tryParse(partes[1]);
+    if (h == null || m == null) return fallback;
+    return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}';
+  }
+
+  TimeOfDay _parsearHora(String valor, TimeOfDay fallback) {
+    if (!valor.contains(':')) return fallback;
+    final partes = valor.split(':');
+    final h = int.tryParse(partes[0]);
+    final m = int.tryParse(partes[1]);
+    if (h == null || m == null) return fallback;
+    return TimeOfDay(hour: h, minute: m);
+  }
+
+  String _formatearHora(TimeOfDay t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
   Future<void> _inicializarSelectores() async {
     await _fetchCategorias();
@@ -286,6 +320,8 @@ class _EditarPerfilScreenState extends State<EditarPerfilScreen> {
           'logo_url': urlFinalLogo,
           'servicio_id': _servicioSeleccionado,
           'sitio_web': _sitioWebController.text.trim(),
+          'hora_apertura': _horaApertura,
+          'hora_cierre': _horaCierre,
         }),
       );
 
@@ -293,7 +329,7 @@ class _EditarPerfilScreenState extends State<EditarPerfilScreen> {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('¡Datos y rubro actualizados con éxito!'),
+            content: Text('¡Datos, rubro y horario actualizados con éxito!'),
             backgroundColor: Colors.green,
           ),
         );
@@ -317,7 +353,7 @@ class _EditarPerfilScreenState extends State<EditarPerfilScreen> {
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      appBar: AppBar(title: const Text('Editar Perfil y Rubro')),
+      appBar: AppBar(title: const Text('Editar Perfil, Rubro y Horario')),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(24.0),
         child: Form(
@@ -533,10 +569,84 @@ class _EditarPerfilScreenState extends State<EditarPerfilScreen> {
                   prefixIcon: const Icon(Icons.location_on),
                 ),
               ),
+              const SizedBox(height: 24),
+
+              // HORARIO DE ATENCIÓN
+              const Text(
+                'Horario de Atención',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Permite que los vecinos te encuentren en el filtro "Abiertos ahora".',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      icon: const Icon(Icons.wb_sunny_outlined, size: 18),
+                      label: Text(
+                        'Abre: $_horaApertura',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      onPressed: () async {
+                        final elegida = await showTimePicker(
+                          context: context,
+                          initialTime: _parsearHora(
+                            _horaApertura,
+                            const TimeOfDay(hour: 8, minute: 0),
+                          ),
+                        );
+                        if (elegida != null) {
+                          setState(
+                            () => _horaApertura = _formatearHora(elegida),
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      icon: const Icon(Icons.nights_stay_outlined, size: 18),
+                      label: Text(
+                        'Cierra: $_horaCierre',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      onPressed: () async {
+                        final elegida = await showTimePicker(
+                          context: context,
+                          initialTime: _parsearHora(
+                            _horaCierre,
+                            const TimeOfDay(hour: 20, minute: 0),
+                          ),
+                        );
+                        if (elegida != null) {
+                          setState(() => _horaCierre = _formatearHora(elegida));
+                        }
+                      },
+                    ),
+                  ),
+                ],
+              ),
               const SizedBox(height: 28),
 
               const Text(
-                'Redes Sociales (Opcional)',
+                'Redes Sociales y Web (Opcional)',
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
               ),
               const SizedBox(height: 12),
@@ -568,9 +678,8 @@ class _EditarPerfilScreenState extends State<EditarPerfilScreen> {
                   prefixIcon: const Icon(Icons.facebook, color: Colors.blue),
                 ),
               ),
-              const SizedBox(height: 32),
-
               const SizedBox(height: 16),
+
               TextFormField(
                 controller: _sitioWebController,
                 keyboardType: TextInputType.url,
@@ -583,6 +692,7 @@ class _EditarPerfilScreenState extends State<EditarPerfilScreen> {
                   prefixIcon: const Icon(Icons.language, color: Colors.teal),
                 ),
               ),
+              const SizedBox(height: 28),
 
               SizedBox(
                 width: double.infinity,

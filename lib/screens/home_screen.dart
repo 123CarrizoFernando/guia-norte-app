@@ -23,11 +23,20 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  static const String _baseUrl = 'https://guia-norte-backend-q7ah.onrender.com';
+
   List<dynamic> categoriasAlfabeticas = [];
   List<dynamic> categoriasInicio = [];
   List<dynamic> destacados = [];
+  List<dynamic> negociosExplorar = [];
+  List<dynamic> ventasRecientes = [];
   Map<int, int> clicsPorCategoria = {};
+
   bool isLoading = true;
+  bool isLoadingExplorar = false;
+  String _filtroRapido =
+      'inicio'; // inicio | abiertos | mejor_calificados | nuevos
+
   final _searchController = TextEditingController();
 
   // Contadores de alertas para tu cuenta de Administrador
@@ -49,10 +58,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _cargarDatos() async {
     await _cargarPreferenciasUsoCategorias();
-    await _cargarCacheInstantaneo(); // Muestra los datos al instante sin esperar a Render
+    await _cargarCacheInstantaneo();
     await Future.wait([
       fetchCategorias(),
       fetchDestacados(),
+      fetchExplorar(_filtroRapido == 'inicio' ? 'nuevos' : _filtroRapido),
+      fetchVentasRecientes(),
       _verificarPendientesAdmin(),
     ]);
   }
@@ -84,9 +95,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     try {
       final res = await http.get(
-        Uri.parse(
-          'https://guia-norte-backend-q7ah.onrender.com/api/admin/resumen-pendientes',
-        ),
+        Uri.parse('$_baseUrl/api/admin/resumen-pendientes'),
       );
       if (res.statusCode == 200 && mounted) {
         final data = json.decode(res.body);
@@ -166,11 +175,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> fetchCategorias() async {
     try {
-      final url = Uri.parse(
-        'https://guia-norte-backend-q7ah.onrender.com/api/categorias',
-      );
-      final response = await http.get(url);
-
+      final response = await http.get(Uri.parse('$_baseUrl/api/categorias'));
       if (!mounted) return;
 
       if (response.statusCode == 200) {
@@ -193,12 +198,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> fetchDestacados() async {
     try {
-      final response = await http.get(
-        Uri.parse(
-          'https://guia-norte-backend-q7ah.onrender.com/api/destacados',
-        ),
-      );
-
+      final response = await http.get(Uri.parse('$_baseUrl/api/destacados'));
       if (!mounted) return;
 
       if (response.statusCode == 200) {
@@ -206,13 +206,102 @@ class _HomeScreenState extends State<HomeScreen> {
         await prefs.setString('cache_destacados_v1', response.body);
 
         final List<dynamic> perfilesTotales = json.decode(response.body);
-        setState(() {
-          destacados = perfilesTotales.where((p) => p['plan_id'] == 3).toList();
-        });
+        final List<dynamic> vips = perfilesTotales
+            .where((p) => p['plan_id'] == 3)
+            .toList();
+        vips.shuffle(); // Exposición justa entre todos los VIP
+        setState(() => destacados = vips);
       }
     } catch (e) {
       debugPrint('Error cargando destacados: $e');
     }
+  }
+
+  Future<void> fetchExplorar(String filtro) async {
+    if (mounted) setState(() => isLoadingExplorar = true);
+    try {
+      final response = await http.get(
+        Uri.parse('$_baseUrl/api/explorar?filtro=$filtro'),
+      );
+      if (!mounted) return;
+
+      if (response.statusCode == 200) {
+        final List<dynamic> lista = json.decode(response.body);
+        setState(() {
+          if (filtro == 'abiertos') {
+            negociosExplorar = lista
+                .where((p) => _estaAbiertoAhora(p) == true)
+                .toList();
+          } else {
+            negociosExplorar = lista;
+          }
+          isLoadingExplorar = false;
+        });
+      } else {
+        setState(() => isLoadingExplorar = false);
+      }
+    } catch (e) {
+      debugPrint('Error cargando explorar: $e');
+      if (mounted) setState(() => isLoadingExplorar = false);
+    }
+  }
+
+  Future<void> fetchVentasRecientes() async {
+    try {
+      final response = await http.get(Uri.parse('$_baseUrl/api/ventas'));
+      if (!mounted) return;
+      if (response.statusCode == 200) {
+        final List<dynamic> lista = json.decode(response.body);
+        setState(() => ventasRecientes = lista.take(8).toList());
+      }
+    } catch (e) {
+      debugPrint('Error cargando preview de ventas: $e');
+    }
+  }
+
+  // ==========================================
+  // UTILIDADES DE HORARIO Y PRECIO
+  // ==========================================
+  String _cortarHora(dynamic raw) {
+    final s = raw?.toString().trim() ?? '';
+    if (s.length >= 5 && s.contains(':')) {
+      return s.substring(0, 5);
+    }
+    return '';
+  }
+
+  bool? _estaAbiertoAhora(Map<String, dynamic> perfil) {
+    final apertura = _cortarHora(perfil['hora_apertura']);
+    final cierre = _cortarHora(perfil['hora_cierre']);
+    if (apertura.isEmpty || cierre.isEmpty) return null;
+
+    final pAp = apertura.split(':');
+    final pCi = cierre.split(':');
+    final h1 = int.tryParse(pAp[0]);
+    final m1 = int.tryParse(pAp[1]);
+    final h2 = int.tryParse(pCi[0]);
+    final m2 = int.tryParse(pCi[1]);
+    if (h1 == null || m1 == null || h2 == null || m2 == null) return null;
+
+    final ahora = TimeOfDay.now();
+    final minActual = ahora.hour * 60 + ahora.minute;
+    final minAp = h1 * 60 + m1;
+    final minCi = h2 * 60 + m2;
+
+    if (minCi >= minAp) {
+      return minActual >= minAp && minActual <= minCi;
+    }
+    // Horario nocturno que cruza medianoche (ej: 20:00 a 03:00)
+    return minActual >= minAp || minActual <= minCi;
+  }
+
+  String _formatearPrecio(dynamic raw) {
+    final double valor = double.tryParse(raw?.toString() ?? '0') ?? 0;
+    if (valor <= 0) return 'Consultar';
+    final entero = valor.round().toString();
+    final reg = RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))');
+    final formateado = entero.replaceAllMapped(reg, (m) => '${m[1]}.');
+    return '\$$formateado';
   }
 
   void _ejecutarBusqueda(String valor) {
@@ -226,20 +315,82 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  void _abrirTodasLasCategorias() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) {
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.7,
+          maxChildSize: 0.9,
+          minChildSize: 0.45,
+          builder: (_, scrollCtrl) {
+            return Column(
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+                  child: Text(
+                    'Todas las Categorías',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: ListView.separated(
+                    controller: scrollCtrl,
+                    itemCount: categoriasAlfabeticas.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (_, i) {
+                      final cat = categoriasAlfabeticas[i];
+                      final int cantRubros = cat['cantidad_rubros'] ?? 0;
+                      return ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: const Color(0xFF00B4D8)
+                              .withValues(alpha: 0.14),
+                          child: Icon(
+                            _obtenerIconoInteligente(cat['nombre']),
+                            color: const Color(0xFF0077B6),
+                            size: 20,
+                          ),
+                        ),
+                        title: Text(
+                          cat['nombre'].toString(),
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text('$cantRubros rubro(s)'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _registrarClicCategoria(cat);
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
   void _onPresionarBotonMas() {
     final user = FirebaseAuth.instance.currentUser;
 
-    // Si ya inició sesión, lo lleva directo a la pestaña "Mi Perfil"
     if (user != null) {
       Navigator.pushAndRemoveUntil(
         context,
-        MaterialPageRoute(builder: (_) => const MainScreen(initialIndex: 2)),
+        MaterialPageRoute(builder: (_) => const MainScreen(initialIndex: 3)),
         (route) => false,
       );
       return;
     }
 
-    // Si es un usuario nuevo sin sesión, abre la mini guía de bienvenida
     showModalBottomSheet(
       context: context,
       shape: const RoundedRectangleBorder(
@@ -410,9 +561,400 @@ class _HomeScreenState extends State<HomeScreen> {
     return Icons.category;
   }
 
+  Widget _buildTarjetaCompactaNegocio(Map<String, dynamic> prof, bool isDark) {
+    final bool? abierto = _estaAbiertoAhora(prof);
+    final String ap = _cortarHora(prof['hora_apertura']);
+    final String ci = _cortarHora(prof['hora_cierre']);
+    final bool esVip = prof['plan_id'] == 3;
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: esVip
+              ? Colors.amber
+              : (isDark ? Colors.white12 : Colors.black12),
+          width: esVip ? 1.4 : 1,
+        ),
+      ),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        leading: CircleAvatar(
+          radius: 26,
+          backgroundColor: isDark ? Colors.white10 : Colors.grey.shade200,
+          backgroundImage:
+              (prof['logo_url'] != null &&
+                  prof['logo_url'].toString().isNotEmpty)
+              ? NetworkImage(prof['logo_url'])
+              : null,
+          child:
+              (prof['logo_url'] == null || prof['logo_url'].toString().isEmpty)
+              ? const Icon(Icons.store, color: Color(0xFF00B4D8))
+              : null,
+        ),
+        title: Row(
+          children: [
+            Expanded(
+              child: Text(
+                prof['nombre_comercial'] ?? 'Sin nombre',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 15,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            if (esVip)
+              const Icon(Icons.verified, color: Colors.amber, size: 17),
+          ],
+        ),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const SizedBox(height: 2),
+            Text(
+              prof['rubro_nombre'] ??
+                  prof['actividad_especifica'] ??
+                  'Tartagal',
+              style: const TextStyle(fontSize: 12, color: Color(0xFF0077B6)),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                const Icon(Icons.star, color: Colors.amber, size: 14),
+                const SizedBox(width: 3),
+                Text(
+                  '${prof['calificacion_promedio'] ?? '5.0'}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (abierto != null) ...[
+                  const SizedBox(width: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: abierto
+                          ? Colors.green.withValues(alpha: 0.14)
+                          : Colors.red.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      abierto ? 'Abierto • $ap-$ci' : 'Cerrado • $ap-$ci',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.bold,
+                        color: abierto
+                            ? Colors.green.shade700
+                            : Colors.red.shade600,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) =>
+                  PerfilDetalleScreen(perfil: prof, currentUserId: 1),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildTarjetaVipCarrusel(Map<String, dynamic> prof, bool isDark) {
+    final String? imagenPortada =
+        (prof['portada_url'] != null &&
+            prof['portada_url'].toString().isNotEmpty)
+        ? prof['portada_url']
+        : prof['logo_url'];
+    final String? rubroNombre = prof['rubro_nombre'];
+    final int suscriptores = prof['total_suscriptores'] ?? 0;
+    final bool? abierto = _estaAbiertoAhora(prof);
+
+    final List<String> fotosGaleria = (prof['fotos_galeria'] is List)
+        ? (prof['fotos_galeria'] as List)
+              .map((e) => e.toString())
+              .where((u) => u.isNotEmpty)
+              .take(4)
+              .toList()
+        : [];
+
+    return GestureDetector(
+      onTap: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => PerfilDetalleScreen(perfil: prof, currentUserId: 1),
+          ),
+        ).then((_) => fetchDestacados());
+      },
+      child: Container(
+        width: 300,
+        margin: const EdgeInsets.only(right: 14),
+        decoration: BoxDecoration(
+          color: Theme.of(context).cardColor,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: Colors.amber.shade600, width: 1.8),
+          boxShadow: [
+            BoxShadow(
+              color: isDark
+                  ? Colors.black54
+                  : Colors.amber.withValues(alpha: 0.16),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              height: 120,
+              width: double.infinity,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (imagenPortada != null && imagenPortada.isNotEmpty)
+                    Image.network(imagenPortada, fit: BoxFit.cover)
+                  else
+                    Container(
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [Color(0xFF0077B6), Color(0xFF00B4D8)],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.storefront,
+                        size: 50,
+                        color: Colors.white38,
+                      ),
+                    ),
+                  Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          Colors.black.withValues(alpha: 0.1),
+                          Colors.black.withValues(alpha: 0.78),
+                        ],
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                      ),
+                    ),
+                  ),
+                  if (rubroNombre != null && rubroNombre.isNotEmpty)
+                    Positioned(
+                      top: 8,
+                      left: 8,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.65),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Text(
+                          rubroNombre,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.amber,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.star, color: Colors.black, size: 12),
+                          SizedBox(width: 3),
+                          Text(
+                            'VIP',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.black,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    bottom: 8,
+                    left: 10,
+                    right: 10,
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.amber, width: 2),
+                            color: Colors.white,
+                            image: prof['logo_url'] != null
+                                ? DecorationImage(
+                                    image: NetworkImage(prof['logo_url']),
+                                    fit: BoxFit.cover,
+                                  )
+                                : null,
+                          ),
+                          child: prof['logo_url'] == null
+                              ? const Icon(
+                                  Icons.store,
+                                  color: Color(0xFF00B4D8),
+                                  size: 20,
+                                )
+                              : null,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      prof['nombre_comercial'] ?? 'Sin nombre',
+                                      style: const TextStyle(
+                                        fontSize: 15.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.white,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  const Icon(
+                                    Icons.verified,
+                                    color: Colors.amber,
+                                    size: 16,
+                                  ),
+                                ],
+                              ),
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.star,
+                                    color: Colors.amber,
+                                    size: 13,
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    '${prof['calificacion_promedio'] ?? '5.0'} • 👥 $suscriptores',
+                                    style: const TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                  if (abierto != null) ...[
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      abierto ? '• 🟢 Abierto' : '• 🔴 Cerrado',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    prof['descripcion'] != null &&
+                            prof['descripcion'].toString().trim().isNotEmpty
+                        ? prof['descripcion']
+                        : 'Profesional / Comercio Destacado en Tartagal',
+                    style: TextStyle(
+                      color: Theme.of(context).textTheme.bodyMedium?.color,
+                      fontSize: 12.5,
+                      height: 1.25,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (fotosGaleria.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: fotosGaleria.map((imgUrl) {
+                        return Expanded(
+                          child: Container(
+                            height: 54,
+                            margin: const EdgeInsets.only(right: 6),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(8),
+                              image: DecorationImage(
+                                image: NetworkImage(imgUrl),
+                                fit: BoxFit.cover,
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final topCategorias = categoriasInicio.take(7).toList();
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
@@ -631,7 +1173,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // ALERTA AUTOMÁTICA EXCLUSIVA PARA TU CUENTA ADMIN CUANDO HAY ALTAS O PAGOS PENDIENTES
+              // ALERTA AUTOMÁTICA PARA ADMIN
               if (FirebaseAuth.instance.currentUser?.email ==
                       'yoprogramador99@gmail.com' &&
                   (_nuevosPorAprobar > 0 ||
@@ -648,47 +1190,28 @@ class _HomeScreenState extends State<HomeScreen> {
                   },
                   child: Container(
                     width: double.infinity,
-                    margin: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                    padding: const EdgeInsets.all(14),
+                    margin: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                    padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: Colors.amber.shade900,
                       borderRadius: BorderRadius.circular(14),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.amber.withValues(alpha: 0.3),
-                          blurRadius: 8,
-                          offset: const Offset(0, 3),
-                        ),
-                      ],
                     ),
                     child: Row(
                       children: [
                         const Icon(
                           Icons.notification_important,
                           color: Colors.white,
-                          size: 28,
+                          size: 26,
                         ),
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 10),
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                '🔔 ¡Atención Administrador!',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 14,
-                                ),
-                              ),
-                              Text(
-                                'Tienes $_nuevosPorAprobar cuenta(s) esperando Alta, $_pagosPendientes pago(s) por verificar y $_perfilesReportados reporte(s). Toca para revisar.',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ],
+                          child: Text(
+                            'Admin: $_nuevosPorAprobar alta(s), $_pagosPendientes pago(s) y $_perfilesReportados reporte(s) pendientes.',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12.5,
+                            ),
                           ),
                         ),
                         const Icon(Icons.chevron_right, color: Colors.white),
@@ -697,84 +1220,229 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
 
+              // BANNER COMPACTO SUPERIOR
               Container(
-                height: 150,
-                width: double.infinity,
+                margin: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 14,
+                ),
                 decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(16),
                   gradient: LinearGradient(
                     colors: isDark
                         ? [const Color(0xFF0F2027), const Color(0xFF203A43)]
-                        : [Theme.of(context).primaryColor, Colors.blueAccent],
+                        : [const Color(0xFF00B4D8), const Color(0xFF2563EB)],
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                   ),
                 ),
-                child: Stack(
+                child: const Row(
                   children: [
-                    Positioned(
-                      right: -20,
-                      top: -20,
-                      child: Icon(
-                        Icons.campaign,
-                        size: 150,
-                        color: Colors.white.withValues(alpha: 0.08),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.all(20.0),
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const Text(
-                            'COMERCIOS, PROFESIONALES,\nOFICIOS Y EMPRENDIMIENTOS',
+                          Text(
+                            'Todo Tartagal en un solo lugar',
                             style: TextStyle(
                               color: Colors.white,
-                              fontSize: 20,
+                              fontSize: 16.5,
                               fontWeight: FontWeight.bold,
-                              height: 1.2,
                             ),
                           ),
-                          const SizedBox(height: 8),
+                          SizedBox(height: 3),
                           Text(
-                            'Los mejores profesionales y negocios de Tartagal en un solo lugar.',
+                            'Profesionales, comercios, oficios y ventas locales.',
                             style: TextStyle(
-                              fontSize: 13,
-                              color: isDark
-                                  ? const Color(0xFF00B4D8)
-                                  : Colors.white,
-                              fontWeight: FontWeight.w500,
+                              color: Colors.white70,
+                              fontSize: 12,
                             ),
                           ),
                         ],
                       ),
                     ),
+                    Icon(Icons.explore, color: Colors.white30, size: 38),
                   ],
                 ),
               ),
-              const SizedBox(height: 20),
 
-              if (!isLoading) ...[
-                SizedBox(
-                  height: 115,
-                  child: ListView.builder(
-                    scrollDirection: Axis.horizontal,
+              // FILTROS RÁPIDOS
+              SizedBox(
+                height: 42,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  children: [
+                    ChoiceChip(
+                      label: const Text('✨ Inicio'),
+                      selected: _filtroRapido == 'inicio',
+                      onSelected: (_) {
+                        setState(() => _filtroRapido = 'inicio');
+                        fetchExplorar('nuevos');
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: const Text('🟢 Abiertos ahora'),
+                      selected: _filtroRapido == 'abiertos',
+                      onSelected: (_) {
+                        setState(() => _filtroRapido = 'abiertos');
+                        fetchExplorar('abiertos');
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: const Text('⭐ Mejor calificados'),
+                      selected: _filtroRapido == 'mejor_calificados',
+                      onSelected: (_) {
+                        setState(() => _filtroRapido = 'mejor_calificados');
+                        fetchExplorar('mejor_calificados');
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: const Text('🆕 Nuevos'),
+                      selected: _filtroRapido == 'nuevos',
+                      onSelected: (_) {
+                        setState(() => _filtroRapido = 'nuevos');
+                        fetchExplorar('nuevos');
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    ActionChip(
+                      label: const Text('🏷️ Ventas'),
+                      onPressed: () {
+                        Navigator.pushAndRemoveUntil(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const MainScreen(initialIndex: 1),
+                          ),
+                          (route) => false,
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // SI HAY UN FILTRO RÁPIDO ACTIVO, MOSTRAMOS LA LISTA FILTRADA
+              if (_filtroRapido != 'inicio') ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        _filtroRapido == 'abiertos'
+                            ? '🟢 Abiertos en este momento'
+                            : (_filtroRapido == 'mejor_calificados'
+                                  ? '⭐ Mejor calificados en Tartagal'
+                                  : '🆕 Recién sumados'),
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          setState(() => _filtroRapido = 'inicio');
+                          fetchExplorar('nuevos');
+                        },
+                        child: const Text('Ver Inicio'),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: isLoadingExplorar
+                      ? const Padding(
+                          padding: EdgeInsets.all(32),
+                          child: Center(child: CircularProgressIndicator()),
+                        )
+                      : negociosExplorar.isEmpty
+                      ? const Padding(
+                          padding: EdgeInsets.all(32),
+                          child: Center(
+                            child: Text(
+                              'No encontramos negocios para este filtro en este momento.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Colors.grey),
+                            ),
+                          ),
+                        )
+                      : Column(
+                          children: negociosExplorar
+                              .map(
+                                (p) => _buildTarjetaCompactaNegocio(p, isDark),
+                              )
+                              .toList(),
+                        ),
+                ),
+                const SizedBox(height: 24),
+              ] else ...[
+                // GRILLA COMPACTA DE CATEGORÍAS (2 FILAS DE 4)
+                if (!isLoading && topCategorias.isNotEmpty) ...[
+                  Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
-                    itemCount: categoriasInicio.length,
-                    itemBuilder: (context, index) {
-                      final cat = categoriasInicio[index];
-                      final int cantRubros = cat['cantidad_rubros'] ?? 0;
+                    child: GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: topCategorias.length + 1,
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 4,
+                            mainAxisSpacing: 8,
+                            crossAxisSpacing: 8,
+                            childAspectRatio: 0.88,
+                          ),
+                      itemBuilder: (context, index) {
+                        if (index == topCategorias.length) {
+                          return GestureDetector(
+                            onTap: _abrirTodasLasCategorias,
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Container(
+                                  width: 52,
+                                  height: 52,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF00B4D8)
+                                        .withValues(alpha: 0.14),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(
+                                    Icons.grid_view_rounded,
+                                    color: Color(0xFF0077B6),
+                                    size: 24,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                const Text(
+                                  'Ver todas',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF0077B6),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        }
 
-                      return GestureDetector(
-                        onTap: () => _registrarClicCategoria(cat),
-                        child: Container(
-                          width: 90,
-                          margin: const EdgeInsets.only(right: 12),
+                        final cat = topCategorias[index];
+                        return GestureDetector(
+                          onTap: () => _registrarClicCategoria(cat),
                           child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               Container(
-                                width: 60,
-                                height: 60,
+                                width: 52,
+                                height: 52,
                                 decoration: BoxDecoration(
                                   color: Theme.of(context).cardColor,
                                   shape: BoxShape.circle,
@@ -791,448 +1459,186 @@ class _HomeScreenState extends State<HomeScreen> {
                                 child: Icon(
                                   _obtenerIconoInteligente(cat['nombre']),
                                   color: Theme.of(context).primaryColor,
-                                  size: 28,
+                                  size: 24,
                                 ),
                               ),
-                              const SizedBox(height: 8),
+                              const SizedBox(height: 6),
                               Text(
-                                '${cat['nombre']} ($cantRubros)',
+                                cat['nombre'].toString(),
                                 textAlign: TextAlign.center,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: Theme.of(context)
-                                      .textTheme
-                                      .bodyLarge
-                                      ?.color,
+                                style: const TextStyle(
+                                  fontSize: 10.5,
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
                             ],
                           ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+
+                // CARRUSEL HORIZONTAL DE DESTACADOS VIP
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.workspace_premium,
+                        color: Colors.amber,
+                        size: 22,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Profesionales y Comercios VIP',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: Theme.of(context).textTheme.bodyLarge?.color,
                         ),
-                      );
-                    },
+                      ),
+                    ],
                   ),
                 ),
-              ],
-              const SizedBox(height: 16),
+                const SizedBox(height: 10),
 
-              // ==========================================
-              // SECCIÓN VITRINA VIP: PORTADA EXCLUSIVA + CARRUSEL DESLIZABLE DE FOTOS
-              // ==========================================
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.workspace_premium,
-                      color: Colors.amber,
-                      size: 24,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      'Profesionales y Comercios VIP',
-                      style: TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.bold,
-                        color: Theme.of(context).textTheme.bodyLarge?.color,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-
-              destacados.isEmpty
-                  ? Padding(
-                      padding: const EdgeInsets.all(20.0),
-                      child: Center(
-                        child: Text(
-                          '¡Nuevos profesionales destacados muy pronto!',
-                          style: TextStyle(
-                            color: Theme.of(context)
-                                .textTheme
-                                .bodyMedium
-                                ?.color,
+                destacados.isEmpty
+                    ? const Padding(
+                        padding: EdgeInsets.all(20),
+                        child: Center(
+                          child: Text(
+                            '¡Nuevos profesionales destacados muy pronto!',
+                            style: TextStyle(color: Colors.grey),
                           ),
                         ),
+                      )
+                    : SizedBox(
+                        height: 256,
+                        child: ListView.builder(
+                          scrollDirection: Axis.horizontal,
+                          physics: const BouncingScrollPhysics(),
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          itemCount: destacados.length,
+                          itemBuilder: (_, idx) =>
+                              _buildTarjetaVipCarrusel(destacados[idx], isDark),
+                        ),
                       ),
-                    )
-                  : ListView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                      itemCount: destacados.length,
-                      itemBuilder: (context, index) {
-                        final prof = destacados[index];
-                        final String? imagenPortada =
-                            (prof['portada_url'] != null &&
-                                prof['portada_url'].toString().isNotEmpty)
-                            ? prof['portada_url']
-                            : prof['logo_url'];
-                        final String? rubroNombre = prof['rubro_nombre'];
-                        final int suscriptores =
-                            prof['total_suscriptores'] ?? 0;
 
-                        final List<String> fotosGaleria =
-                            (prof['fotos_galeria'] is List)
-                            ? (prof['fotos_galeria'] as List)
-                                  .map((e) => e.toString())
-                                  .where((u) => u.isNotEmpty)
-                                  .toList()
+                // VISTA PREVIA DE VENTAS DE TARTAGAL
+                if (ventasRecientes.isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          '🏷️ Últimas Ventas en Tartagal',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            Navigator.pushAndRemoveUntil(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    const MainScreen(initialIndex: 1),
+                              ),
+                              (route) => false,
+                            );
+                          },
+                          child: const Text('Ver todo'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  SizedBox(
+                    height: 176,
+                    child: ListView.builder(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      itemCount: ventasRecientes.length,
+                      itemBuilder: (_, i) {
+                        final v = ventasRecientes[i];
+                        final List<dynamic> fotos = v['fotos'] is List
+                            ? v['fotos']
                             : [];
+                        final String? foto = fotos.isNotEmpty
+                            ? fotos.first.toString()
+                            : null;
 
                         return GestureDetector(
                           onTap: () {
-                            Navigator.push(
+                            Navigator.pushAndRemoveUntil(
                               context,
                               MaterialPageRoute(
-                                builder: (context) => PerfilDetalleScreen(
-                                  perfil: prof,
-                                  currentUserId: 1,
-                                ),
+                                builder: (_) =>
+                                    const MainScreen(initialIndex: 1),
                               ),
-                            ).then((_) => fetchDestacados());
+                              (route) => false,
+                            );
                           },
                           child: Container(
-                            margin: const EdgeInsets.only(bottom: 20),
+                            width: 140,
+                            margin: const EdgeInsets.only(right: 10),
                             decoration: BoxDecoration(
                               color: Theme.of(context).cardColor,
-                              borderRadius: BorderRadius.circular(18),
+                              borderRadius: BorderRadius.circular(14),
                               border: Border.all(
-                                color: Colors.amber.shade600,
-                                width: 1.8,
+                                color: isDark ? Colors.white12 : Colors.black12,
                               ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: isDark
-                                      ? Colors.black54
-                                      : Colors.amber.withValues(alpha: 0.15),
-                                  blurRadius: 12,
-                                  offset: const Offset(0, 5),
-                                ),
-                              ],
                             ),
                             clipBehavior: Clip.antiAlias,
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                // BANNER SUPERIOR DE PORTADA EXCLUSIVA (135px)
-                                SizedBox(
-                                  height: 135,
-                                  width: double.infinity,
-                                  child: Stack(
-                                    fit: StackFit.expand,
-                                    children: [
-                                      if (imagenPortada != null &&
-                                          imagenPortada.isNotEmpty)
-                                        Image.network(
-                                          imagenPortada,
+                                Expanded(
+                                  child: foto != null && foto.isNotEmpty
+                                      ? Image.network(
+                                          foto,
+                                          width: double.infinity,
                                           fit: BoxFit.cover,
                                         )
-                                      else
-                                        Container(
-                                          decoration: const BoxDecoration(
-                                            gradient: LinearGradient(
-                                              colors: [
-                                                Color(0xFF0077B6),
-                                                Color(0xFF00B4D8),
-                                              ],
-                                              begin: Alignment.topLeft,
-                                              end: Alignment.bottomRight,
-                                            ),
-                                          ),
+                                      : Container(
+                                          color: isDark
+                                              ? Colors.white10
+                                              : Colors.grey.shade200,
+                                          width: double.infinity,
                                           child: const Icon(
-                                            Icons.storefront,
-                                            size: 56,
-                                            color: Colors.white38,
+                                            Icons.local_offer_outlined,
+                                            color: Colors.grey,
                                           ),
                                         ),
-
-                                      Container(
-                                        decoration: BoxDecoration(
-                                          gradient: LinearGradient(
-                                            colors: [
-                                              Colors.black.withValues(
-                                                alpha: 0.1,
-                                              ),
-                                              Colors.black.withValues(
-                                                alpha: 0.75,
-                                              ),
-                                            ],
-                                            begin: Alignment.topCenter,
-                                            end: Alignment.bottomCenter,
-                                          ),
-                                        ),
-                                      ),
-
-                                      if (rubroNombre != null &&
-                                          rubroNombre.isNotEmpty)
-                                        Positioned(
-                                          top: 10,
-                                          left: 10,
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 10,
-                                              vertical: 4,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: Colors.black.withValues(
-                                                alpha: 0.65,
-                                              ),
-                                              borderRadius:
-                                                  BorderRadius.circular(20),
-                                            ),
-                                            child: Text(
-                                              rubroNombre,
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-
-                                      Positioned(
-                                        top: 10,
-                                        right: 10,
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 10,
-                                            vertical: 5,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: Colors.amber,
-                                            borderRadius: BorderRadius.circular(
-                                              20,
-                                            ),
-                                          ),
-                                          child: const Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Icon(
-                                                Icons.star,
-                                                color: Colors.black,
-                                                size: 14,
-                                              ),
-                                              SizedBox(width: 4),
-                                              Text(
-                                                'DESTACADO VIP',
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.bold,
-                                                  color: Colors.black,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-
-                                      Positioned(
-                                        bottom: 10,
-                                        left: 12,
-                                        right: 12,
-                                        child: Row(
-                                          children: [
-                                            Container(
-                                              width: 52,
-                                              height: 52,
-                                              decoration: BoxDecoration(
-                                                shape: BoxShape.circle,
-                                                border: Border.all(
-                                                  color: Colors.amber,
-                                                  width: 2,
-                                                ),
-                                                color: Colors.white,
-                                                image: prof['logo_url'] != null
-                                                    ? DecorationImage(
-                                                        image: NetworkImage(
-                                                          prof['logo_url'],
-                                                        ),
-                                                        fit: BoxFit.cover,
-                                                      )
-                                                    : null,
-                                              ),
-                                              child: prof['logo_url'] == null
-                                                  ? const Icon(
-                                                      Icons.store,
-                                                      color: Color(0xFF00B4D8),
-                                                    )
-                                                  : null,
-                                            ),
-                                            const SizedBox(width: 12),
-                                            Expanded(
-                                              child: Column(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: [
-                                                  Row(
-                                                    children: [
-                                                      Flexible(
-                                                        child: Text(
-                                                          prof['nombre_comercial'] ??
-                                                              'Sin nombre',
-                                                          style:
-                                                              const TextStyle(
-                                                                fontSize: 18,
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .bold,
-                                                                color: Colors
-                                                                    .white,
-                                                              ),
-                                                          maxLines: 1,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                        ),
-                                                      ),
-                                                      const SizedBox(width: 4),
-                                                      const Icon(
-                                                        Icons.verified,
-                                                        color: Colors.amber,
-                                                        size: 18,
-                                                      ),
-                                                    ],
-                                                  ),
-                                                  Row(
-                                                    children: [
-                                                      const Icon(
-                                                        Icons.star,
-                                                        color: Colors.amber,
-                                                        size: 14,
-                                                      ),
-                                                      const SizedBox(width: 4),
-                                                      Text(
-                                                        '${prof['calificacion_promedio'] ?? '5.0'} (${prof['total_resenas'] ?? '0'} op.)',
-                                                        style: const TextStyle(
-                                                          color: Colors.white70,
-                                                          fontSize: 11.5,
-                                                        ),
-                                                      ),
-                                                      const SizedBox(width: 10),
-                                                      const Icon(
-                                                        Icons.people_alt,
-                                                        color: Colors
-                                                            .lightBlueAccent,
-                                                        size: 14,
-                                                      ),
-                                                      const SizedBox(width: 3),
-                                                      Text(
-                                                        '$suscriptores suscriptores',
-                                                        style: const TextStyle(
-                                                          color: Colors
-                                                              .lightBlueAccent,
-                                                          fontSize: 11.5,
-                                                          fontWeight:
-                                                              FontWeight.w600,
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
                                 ),
-
-                                // CUERPO INFERIOR: DESCRIPCIÓN + CARRUSEL DESLIZABLE DE FOTOS
                                 Padding(
-                                  padding: const EdgeInsets.all(14.0),
+                                  padding: const EdgeInsets.all(8),
                                   child: Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              prof['descripcion'] != null &&
-                                                      prof['descripcion']
-                                                          .toString()
-                                                          .trim()
-                                                          .isNotEmpty
-                                                  ? prof['descripcion']
-                                                  : 'Profesional / Comercio Destacado en Tartagal',
-                                              style: TextStyle(
-                                                color: Theme.of(context)
-                                                    .textTheme
-                                                    .bodyMedium
-                                                    ?.color,
-                                                fontSize: 13.5,
-                                                height: 1.3,
-                                              ),
-                                              maxLines: 2,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 12),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 12,
-                                              vertical: 8,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: Theme.of(context)
-                                                  .primaryColor,
-                                              borderRadius:
-                                                  BorderRadius.circular(10),
-                                            ),
-                                            child: const Text(
-                                              'Ver Perfil',
-                                              style: TextStyle(
-                                                color: Colors.white,
-                                                fontWeight: FontWeight.bold,
-                                                fontSize: 12,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-
-                                      // MINIATURAS DESLIZABLES CON EL DEDO DEBAJO DE LA DESCRIPCIÓN
-                                      if (fotosGaleria.isNotEmpty) ...[
-                                        const SizedBox(height: 12),
-                                        SizedBox(
-                                          height: 74,
-                                          child: ListView.builder(
-                                            scrollDirection: Axis.horizontal,
-                                            physics:
-                                                const BouncingScrollPhysics(),
-                                            itemCount: fotosGaleria.length,
-                                            itemBuilder: (context, imgIdx) {
-                                              return Container(
-                                                width: 82,
-                                                margin: const EdgeInsets.only(
-                                                  right: 8,
-                                                ),
-                                                decoration: BoxDecoration(
-                                                  borderRadius:
-                                                      BorderRadius.circular(10),
-                                                  border: Border.all(
-                                                    color: isDark
-                                                        ? Colors.white12
-                                                        : Colors.black12,
-                                                  ),
-                                                  image: DecorationImage(
-                                                    image: NetworkImage(
-                                                      fotosGaleria[imgIdx],
-                                                    ),
-                                                    fit: BoxFit.cover,
-                                                  ),
-                                                ),
-                                              );
-                                            },
-                                          ),
+                                      Text(
+                                        _formatearPrecio(v['precio']),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          color: Color(0xFF0077B6),
+                                          fontSize: 14,
                                         ),
-                                      ],
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      Text(
+                                        v['titulo'] ?? '',
+                                        style: const TextStyle(fontSize: 12),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
                                     ],
                                   ),
                                 ),
@@ -1242,7 +1648,36 @@ class _HomeScreenState extends State<HomeScreen> {
                         );
                       },
                     ),
-              const SizedBox(height: 30),
+                  ),
+                ],
+
+                // RECIÉN SUMADOS EN TARTAGAL
+                if (negociosExplorar.isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 16),
+                    child: Text(
+                      '🆕 Recién sumados en Tartagal',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Column(
+                      children: negociosExplorar
+                          .take(8)
+                          .map((p) => _buildTarjetaCompactaNegocio(p, isDark))
+                          .toList(),
+                    ),
+                  ),
+                ],
+
+                const SizedBox(height: 30),
+              ],
             ],
           ),
         ),
