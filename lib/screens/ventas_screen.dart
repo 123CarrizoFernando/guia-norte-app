@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:image_picker/image_picker.dart';
+import 'package:image_cropper/image_cropper.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -20,6 +21,7 @@ class VentasScreen extends StatefulWidget {
 
 class _VentasScreenState extends State<VentasScreen> {
   static const String _baseUrl = 'https://guia-norte-backend-q7ah.onrender.com';
+  static const int _maxFotos = 6;
 
   static const List<String> _categorias = [
     'Todas',
@@ -42,6 +44,11 @@ class _VentasScreenState extends State<VentasScreen> {
   bool get _esAdmin =>
       FirebaseAuth.instance.currentUser?.email == 'yoprogramador99@gmail.com';
 
+  bool _esMia(Map<String, dynamic> venta) {
+    if (_usuarioId == null) return false;
+    return venta['usuario_id']?.toString() == _usuarioId.toString();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -54,11 +61,16 @@ class _VentasScreenState extends State<VentasScreen> {
     super.dispose();
   }
 
-  Future<void> _cargarUsuarioYVentas() async {
+  Future<void> _refrescarUsuarioId() async {
     final prefs = await SharedPreferences.getInstance();
-    if (mounted) {
-      setState(() => _usuarioId = prefs.getInt('profesional_id'));
+    final uid = prefs.getInt('profesional_id');
+    if (mounted && uid != _usuarioId) {
+      setState(() => _usuarioId = uid);
     }
+  }
+
+  Future<void> _cargarUsuarioYVentas() async {
+    await _refrescarUsuarioId();
     await Future.wait([_cargarVentas(), _cargarContadorReportadas()]);
   }
 
@@ -145,6 +157,37 @@ class _VentasScreenState extends State<VentasScreen> {
     return null;
   }
 
+  Future<Uint8List?> _elegirYRecortarFoto(BuildContext modalContext) async {
+    final picker = ImagePicker();
+    final XFile? img = await picker.pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 85,
+    );
+    if (img == null) return null;
+    if (!modalContext.mounted) return null;
+
+    final CroppedFile? cropped = await ImageCropper().cropImage(
+      sourcePath: img.path,
+      uiSettings: [
+        AndroidUiSettings(
+          toolbarTitle: 'Encuadrar Foto',
+          toolbarColor: const Color(0xFF0b0f19),
+          toolbarWidgetColor: const Color(0xFF00B4D8),
+          initAspectRatio: CropAspectRatioPreset.square,
+          lockAspectRatio: false,
+          hideBottomControls: false,
+        ),
+        IOSUiSettings(title: 'Encuadrar Foto', aspectRatioLockEnabled: false),
+        WebUiSettings(context: modalContext),
+      ],
+    );
+
+    if (cropped != null) {
+      return await cropped.readAsBytes();
+    }
+    return null;
+  }
+
   Future<void> _abrirWhatsApp(String telefono, String titulo) async {
     String tel = telefono.replaceAll(RegExp(r'[^0-9]'), '');
     if (tel.isEmpty) return;
@@ -157,6 +200,68 @@ class _VentasScreenState extends State<VentasScreen> {
       'https://wa.me/$tel?text=${Uri.encodeComponent(msg)}',
     );
     await launchUrl(url, mode: LaunchMode.externalApplication);
+  }
+
+  Future<bool> _confirmarYEliminarVenta(Map<String, dynamic> venta) async {
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Eliminar publicación'),
+        content: Text(
+          '¿Seguro querés eliminar "${venta['titulo'] ?? 'esta publicación'}"? Esta acción no se puede deshacer.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Eliminar'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmar != true) return false;
+
+    try {
+      final res = await http.delete(
+        Uri.parse('$_baseUrl/api/ventas/${venta['id']}'),
+      );
+      if (res.statusCode == 200) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('🗑️ Publicación eliminada con éxito.'),
+              backgroundColor: Colors.green,
+            ),
+          );
+        }
+        await Future.wait([_cargarVentas(), _cargarContadorReportadas()]);
+        return true;
+      } else {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('No se pudo eliminar la publicación.'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+        );
+      }
+    }
+    return false;
   }
 
   // ==========================================================
@@ -263,14 +368,9 @@ class _VentasScreenState extends State<VentasScreen> {
                                           color: Colors.red,
                                         ),
                                         onPressed: () async {
-                                          await http.delete(
-                                            Uri.parse(
-                                              '$_baseUrl/api/ventas/${v['id']}',
-                                            ),
-                                          );
-                                          setModalState(() {});
-                                          await _cargarVentas();
-                                          await _cargarContadorReportadas();
+                                          final ok =
+                                              await _confirmarYEliminarVenta(v);
+                                          if (ok) setModalState(() {});
                                         },
                                       ),
                                     ],
@@ -292,14 +392,16 @@ class _VentasScreenState extends State<VentasScreen> {
   }
 
   // ==========================================================
-  // CREAR NUEVA PUBLICACIÓN DE VENTA
+  // CREAR O EDITAR PUBLICACIÓN DE VENTA (HASTA 6 FOTOS CON ENCUADRE)
   // ==========================================================
-  Future<void> _mostrarDialogoPublicar() async {
-    final prefs = await SharedPreferences.getInstance();
-    final uid = prefs.getInt('profesional_id');
+  Future<void> _mostrarDialogoPublicar({
+    Map<String, dynamic>? ventaExistente,
+  }) async {
+    final bool esEdicion = ventaExistente != null;
+    await _refrescarUsuarioId();
     final firebaseUser = FirebaseAuth.instance.currentUser;
 
-    if (uid == null || firebaseUser == null) {
+    if (!esEdicion && (_usuarioId == null || firebaseUser == null)) {
       if (!mounted) return;
       showDialog(
         context: context,
@@ -333,17 +435,37 @@ class _VentasScreenState extends State<VentasScreen> {
       return;
     }
 
-    final tituloCtrl = TextEditingController();
-    final precioCtrl = TextEditingController();
-    final barrioCtrl = TextEditingController(text: 'Tartagal');
-    final telefonoCtrl = TextEditingController();
-    final descCtrl = TextEditingController();
+    final tituloCtrl = TextEditingController(
+      text: ventaExistente?['titulo']?.toString() ?? '',
+    );
+    final precioNum =
+        double.tryParse(ventaExistente?['precio']?.toString() ?? '0') ?? 0;
+    final precioCtrl = TextEditingController(
+      text: precioNum > 0 ? precioNum.round().toString() : '',
+    );
+    final barrioCtrl = TextEditingController(
+      text: ventaExistente?['barrio']?.toString() ?? 'Tartagal',
+    );
+    final telefonoCtrl = TextEditingController(
+      text: ventaExistente?['telefono_contacto']?.toString() ?? '',
+    );
+    final descCtrl = TextEditingController(
+      text: ventaExistente?['descripcion']?.toString() ?? '',
+    );
 
-    String catElegida = 'Varios';
-    String condicion = 'Usado';
-    final List<Uint8List> fotosBytes = [];
-    final List<String> fotosNombres = [];
-    bool publicando = false;
+    String catElegida = ventaExistente?['categoria']?.toString() ?? 'Varios';
+    if (!_categorias.contains(catElegida) || catElegida == 'Todas') {
+      catElegida = 'Varios';
+    }
+    String condicion = ventaExistente?['condicion']?.toString() == 'Nuevo'
+        ? 'Nuevo'
+        : 'Usado';
+
+    final List<String> fotosExistentes = esEdicion
+        ? _extraerFotos(ventaExistente['fotos'])
+        : [];
+    final List<Uint8List> fotosNuevasBytes = [];
+    bool guardando = false;
 
     if (!mounted) return;
     showModalBottomSheet(
@@ -355,6 +477,9 @@ class _VentasScreenState extends State<VentasScreen> {
       builder: (sheetCtx) {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
+            final int totalFotos =
+                fotosExistentes.length + fotosNuevasBytes.length;
+
             return Padding(
               padding: EdgeInsets.only(
                 left: 20,
@@ -367,48 +492,54 @@ class _VentasScreenState extends State<VentasScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text(
-                      '🏷️ Publicar en Ventas Tartagal',
-                      style: TextStyle(
+                    Text(
+                      esEdicion
+                          ? '✏️ Editar Publicación'
+                          : '🏷️ Publicar en Ventas Tartagal',
+                      style: const TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
                     const SizedBox(height: 4),
-                    const Text(
-                      'Tu aviso queda activo 30 días. Podés subir hasta 3 fotos.',
-                      style: TextStyle(fontSize: 12, color: Colors.grey),
+                    Text(
+                      'Podés subir hasta $_maxFotos fotos de distintos ángulos ($totalFotos/$_maxFotos) con encuadre.',
+                      style: const TextStyle(fontSize: 12, color: Colors.grey),
                     ),
                     const SizedBox(height: 14),
 
-                    // FOTOS (HASTA 3)
+                    // FOTOS (HASTA 6 EN TIRA HORIZONTAL CON RECORTE)
                     SizedBox(
-                      height: 86,
-                      child: Row(
+                      height: 92,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
                         children: [
-                          ...List.generate(fotosBytes.length, (i) {
+                          // Fotos ya guardadas (en modo edición)
+                          ...List.generate(fotosExistentes.length, (i) {
                             return Stack(
                               children: [
                                 Container(
-                                  width: 80,
-                                  height: 80,
-                                  margin: const EdgeInsets.only(right: 10),
+                                  width: 84,
+                                  height: 84,
+                                  margin: const EdgeInsets.only(
+                                    right: 10,
+                                    top: 4,
+                                  ),
                                   decoration: BoxDecoration(
                                     borderRadius: BorderRadius.circular(12),
                                     image: DecorationImage(
-                                      image: MemoryImage(fotosBytes[i]),
+                                      image: NetworkImage(fotosExistentes[i]),
                                       fit: BoxFit.cover,
                                     ),
                                   ),
                                 ),
                                 Positioned(
-                                  top: 2,
-                                  right: 12,
+                                  top: 0,
+                                  right: 6,
                                   child: GestureDetector(
                                     onTap: () {
                                       setModalState(() {
-                                        fotosBytes.removeAt(i);
-                                        fotosNombres.removeAt(i);
+                                        fotosExistentes.removeAt(i);
                                       });
                                     },
                                     child: const CircleAvatar(
@@ -425,25 +556,65 @@ class _VentasScreenState extends State<VentasScreen> {
                               ],
                             );
                           }),
-                          if (fotosBytes.length < 3)
+
+                          // Fotos nuevas recién recortadas
+                          ...List.generate(fotosNuevasBytes.length, (i) {
+                            return Stack(
+                              children: [
+                                Container(
+                                  width: 84,
+                                  height: 84,
+                                  margin: const EdgeInsets.only(
+                                    right: 10,
+                                    top: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(12),
+                                    image: DecorationImage(
+                                      image: MemoryImage(fotosNuevasBytes[i]),
+                                      fit: BoxFit.cover,
+                                    ),
+                                  ),
+                                ),
+                                Positioned(
+                                  top: 0,
+                                  right: 6,
+                                  child: GestureDetector(
+                                    onTap: () {
+                                      setModalState(() {
+                                        fotosNuevasBytes.removeAt(i);
+                                      });
+                                    },
+                                    child: const CircleAvatar(
+                                      radius: 11,
+                                      backgroundColor: Colors.red,
+                                      child: Icon(
+                                        Icons.close,
+                                        size: 14,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            );
+                          }),
+
+                          // Botón agregar foto con encuadre
+                          if (totalFotos < _maxFotos)
                             GestureDetector(
                               onTap: () async {
-                                final picker = ImagePicker();
-                                final XFile? img = await picker.pickImage(
-                                  source: ImageSource.gallery,
-                                  imageQuality: 70,
-                                );
-                                if (img != null) {
-                                  final bytes = await img.readAsBytes();
+                                final bytes = await _elegirYRecortarFoto(ctx);
+                                if (bytes != null) {
                                   setModalState(() {
-                                    fotosBytes.add(bytes);
-                                    fotosNombres.add(img.name);
+                                    fotosNuevasBytes.add(bytes);
                                   });
                                 }
                               },
                               child: Container(
-                                width: 80,
-                                height: 80,
+                                width: 84,
+                                height: 84,
+                                margin: const EdgeInsets.only(top: 4),
                                 decoration: BoxDecoration(
                                   borderRadius: BorderRadius.circular(12),
                                   border: Border.all(
@@ -453,18 +624,18 @@ class _VentasScreenState extends State<VentasScreen> {
                                   color: const Color(0xFF00B4D8)
                                       .withValues(alpha: 0.08),
                                 ),
-                                child: const Column(
+                                child: Column(
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
-                                    Icon(
+                                    const Icon(
                                       Icons.add_a_photo,
                                       color: Color(0xFF00B4D8),
                                     ),
-                                    SizedBox(height: 4),
+                                    const SizedBox(height: 4),
                                     Text(
-                                      'Foto',
-                                      style: TextStyle(
-                                        fontSize: 11,
+                                      'Foto ${totalFotos + 1}/$_maxFotos',
+                                      style: const TextStyle(
+                                        fontSize: 10.5,
                                         fontWeight: FontWeight.bold,
                                         color: Color(0xFF00B4D8),
                                       ),
@@ -600,7 +771,7 @@ class _VentasScreenState extends State<VentasScreen> {
                             borderRadius: BorderRadius.circular(12),
                           ),
                         ),
-                        icon: publicando
+                        icon: guardando
                             ? const SizedBox(
                                 width: 18,
                                 height: 18,
@@ -609,14 +780,16 @@ class _VentasScreenState extends State<VentasScreen> {
                                   color: Colors.white,
                                 ),
                               )
-                            : const Icon(Icons.publish),
+                            : Icon(esEdicion ? Icons.save : Icons.publish),
                         label: Text(
-                          publicando
-                              ? 'Subiendo fotos y publicando...'
-                              : 'Publicar Ahora (Gratis)',
+                          guardando
+                              ? 'Subiendo fotos y guardando...'
+                              : (esEdicion
+                                    ? 'Guardar Cambios'
+                                    : 'Publicar Ahora (Gratis)'),
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
-                        onPressed: publicando
+                        onPressed: guardando
                             ? null
                             : () async {
                                 if (tituloCtrl.text.trim().isEmpty ||
@@ -632,15 +805,21 @@ class _VentasScreenState extends State<VentasScreen> {
                                   return;
                                 }
 
-                                setModalState(() => publicando = true);
+                                setModalState(() => guardando = true);
                                 try {
-                                  final List<String> urlsSubidas = [];
-                                  for (int i = 0; i < fotosBytes.length; i++) {
+                                  final List<String> urlsFinales = [
+                                    ...fotosExistentes,
+                                  ];
+                                  for (
+                                    int i = 0;
+                                    i < fotosNuevasBytes.length;
+                                    i++
+                                  ) {
                                     final u = await _subirFotoCloudinary(
-                                      fotosBytes[i],
-                                      fotosNombres[i],
+                                      fotosNuevasBytes[i],
+                                      'venta_${DateTime.now().millisecondsSinceEpoch}_$i.jpg',
                                     );
-                                    if (u != null) urlsSubidas.add(u);
+                                    if (u != null) urlsFinales.add(u);
                                   }
 
                                   final precioLimpio =
@@ -652,54 +831,72 @@ class _VentasScreenState extends State<VentasScreen> {
                                       ) ??
                                       0;
 
-                                  final res = await http.post(
-                                    Uri.parse('$_baseUrl/api/ventas'),
-                                    headers: {
-                                      'Content-Type': 'application/json',
-                                    },
-                                    body: json.encode({
-                                      'usuario_id': uid,
-                                      'titulo': tituloCtrl.text.trim(),
-                                      'descripcion': descCtrl.text.trim(),
-                                      'precio': precioLimpio,
-                                      'categoria': catElegida,
-                                      'condicion': condicion,
-                                      'barrio': barrioCtrl.text.trim(),
-                                      'telefono_contacto': telefonoCtrl.text
-                                          .trim(),
-                                      'fotos': urlsSubidas,
-                                    }),
-                                  );
+                                  final Map<String, dynamic> payload = {
+                                    'titulo': tituloCtrl.text.trim(),
+                                    'descripcion': descCtrl.text.trim(),
+                                    'precio': precioLimpio,
+                                    'categoria': catElegida,
+                                    'condicion': condicion,
+                                    'barrio': barrioCtrl.text.trim(),
+                                    'telefono_contacto': telefonoCtrl.text
+                                        .trim(),
+                                    'fotos': urlsFinales,
+                                  };
 
-                                  if (res.statusCode == 201 && mounted) {
+                                  http.Response res;
+                                  if (esEdicion) {
+                                    res = await http.put(
+                                      Uri.parse(
+                                        '$_baseUrl/api/ventas/${ventaExistente['id']}',
+                                      ),
+                                      headers: {
+                                        'Content-Type': 'application/json',
+                                      },
+                                      body: json.encode(payload),
+                                    );
+                                  } else {
+                                    payload['usuario_id'] = _usuarioId;
+                                    res = await http.post(
+                                      Uri.parse('$_baseUrl/api/ventas'),
+                                      headers: {
+                                        'Content-Type': 'application/json',
+                                      },
+                                      body: json.encode(payload),
+                                    );
+                                  }
+
+                                  if ((res.statusCode == 201 ||
+                                          res.statusCode == 200) &&
+                                      mounted) {
                                     if (sheetCtx.mounted) {
                                       Navigator.pop(sheetCtx);
                                     }
                                     ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
+                                      SnackBar(
                                         content: Text(
-                                          '✅ ¡Publicación subida con éxito!',
+                                          esEdicion
+                                              ? '✅ ¡Publicación actualizada con éxito!'
+                                              : '✅ ¡Publicación subida con éxito!',
                                         ),
                                         backgroundColor: Colors.green,
                                       ),
                                     );
                                     await _cargarVentas();
                                   } else {
-                                    setModalState(() => publicando = false);
+                                    setModalState(() => guardando = false);
                                     final err = json.decode(res.body);
                                     if (!mounted) return;
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(
                                         content: Text(
-                                          err['error'] ??
-                                              'No se pudo publicar.',
+                                          err['error'] ?? 'No se pudo guardar.',
                                         ),
                                         backgroundColor: Colors.orange,
                                       ),
                                     );
                                   }
                                 } catch (e) {
-                                  setModalState(() => publicando = false);
+                                  setModalState(() => guardando = false);
                                   if (!mounted) return;
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
@@ -722,12 +919,16 @@ class _VentasScreenState extends State<VentasScreen> {
   }
 
   // ==========================================================
-  // DETALLE DE UNA PUBLICACIÓN
+  // DETALLE DE UNA PUBLICACIÓN (EDITAR Y ELIMINAR PARA DUEÑO Y ADMIN)
   // ==========================================================
-  void _mostrarDetalleVenta(Map<String, dynamic> venta) {
+  Future<void> _mostrarDetalleVenta(Map<String, dynamic> venta) async {
+    await _refrescarUsuarioId();
+    if (!mounted) return;
+
     final fotos = _extraerFotos(venta['fotos']);
     final bool esDestacado = venta['destacado'] == true;
-    final bool esMia = _usuarioId != null && venta['usuario_id'] == _usuarioId;
+    final bool esMia = _esMia(venta);
+    final bool puedeGestionar = _esAdmin || esMia;
     final int reportes =
         int.tryParse(venta['total_reportes']?.toString() ?? '0') ?? 0;
 
@@ -743,7 +944,7 @@ class _VentasScreenState extends State<VentasScreen> {
           builder: (modalCtx, setModalState) {
             return DraggableScrollableSheet(
               expand: false,
-              initialChildSize: 0.8,
+              initialChildSize: 0.85,
               maxChildSize: 0.95,
               minChildSize: 0.5,
               builder: (_, scrollCtrl) {
@@ -752,16 +953,16 @@ class _VentasScreenState extends State<VentasScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // GALERÍA DE FOTOS
-                      SizedBox(
-                        height: 260,
+                      // GALERÍA DE FOTOS COMPLETA CON ZOOM Y ENCUADRE LIMPIO
+                      Container(
+                        height: 300,
+                        color: Colors.black87,
                         child: fotos.isEmpty
-                            ? Container(
-                                color: Colors.grey.shade200,
-                                child: const Icon(
+                            ? const Center(
+                                child: Icon(
                                   Icons.local_offer,
                                   size: 64,
-                                  color: Colors.grey,
+                                  color: Colors.white54,
                                 ),
                               )
                             : Stack(
@@ -770,10 +971,17 @@ class _VentasScreenState extends State<VentasScreen> {
                                     itemCount: fotos.length,
                                     onPageChanged: (i) =>
                                         setModalState(() => fotoIdx = i),
-                                    itemBuilder: (_, i) => Image.network(
-                                      fotos[i],
-                                      fit: BoxFit.cover,
-                                      width: double.infinity,
+                                    itemBuilder: (_, i) => InteractiveViewer(
+                                      minScale: 1.0,
+                                      maxScale: 3.0,
+                                      child: Center(
+                                        child: Image.network(
+                                          fotos[i],
+                                          fit: BoxFit.contain,
+                                          width: double.infinity,
+                                          height: double.infinity,
+                                        ),
+                                      ),
                                     ),
                                   ),
                                   if (fotos.length > 1)
@@ -959,10 +1167,84 @@ class _VentasScreenState extends State<VentasScreen> {
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 10),
+                            const SizedBox(height: 12),
 
-                            // ACCIONES DE ADMIN O REPORTAR
+                            // BOTONES DE GESTIÓN (DUEÑO O ADMIN): EDITAR Y ELIMINAR
+                            if (puedeGestionar) ...[
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      icon: const Icon(
+                                        Icons.edit_outlined,
+                                        color: Color(0xFF0077B6),
+                                      ),
+                                      label: const Text('Editar'),
+                                      onPressed: () {
+                                        Navigator.pop(ctx);
+                                        _mostrarDialogoPublicar(
+                                          ventaExistente: venta,
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: Colors.red,
+                                        side: const BorderSide(
+                                          color: Colors.red,
+                                        ),
+                                      ),
+                                      icon: const Icon(Icons.delete_outline),
+                                      label: const Text('Eliminar'),
+                                      onPressed: () async {
+                                        final ok =
+                                            await _confirmarYEliminarVenta(
+                                              venta,
+                                            );
+                                        if (ok && ctx.mounted) {
+                                          Navigator.pop(ctx);
+                                        }
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (esMia && venta['estado'] == 'activo') ...[
+                                const SizedBox(height: 8),
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: OutlinedButton.icon(
+                                    icon: const Icon(
+                                      Icons.check_circle_outline,
+                                      color: Colors.green,
+                                    ),
+                                    label: const Text('Marcar como Vendido'),
+                                    onPressed: () async {
+                                      await http.put(
+                                        Uri.parse(
+                                          '$_baseUrl/api/ventas/${venta['id']}/estado',
+                                        ),
+                                        headers: {
+                                          'Content-Type': 'application/json',
+                                        },
+                                        body: json.encode({
+                                          'estado': 'vendido',
+                                        }),
+                                      );
+                                      if (ctx.mounted) Navigator.pop(ctx);
+                                      await _cargarVentas();
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ],
+
+                            // CONTROLES EXCLUSIVOS DE ADMIN (DESTACAR / LIMPIAR REPORTES)
                             if (_esAdmin) ...[
+                              const SizedBox(height: 8),
                               if (reportes > 0 || venta['estado'] == 'oculto')
                                 Padding(
                                   padding: const EdgeInsets.only(bottom: 8),
@@ -993,57 +1275,36 @@ class _VentasScreenState extends State<VentasScreen> {
                                     ),
                                   ),
                                 ),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: OutlinedButton.icon(
-                                      icon: Icon(
-                                        esDestacado
-                                            ? Icons.star_border
-                                            : Icons.star,
-                                        color: Colors.amber.shade700,
+                              SizedBox(
+                                width: double.infinity,
+                                child: OutlinedButton.icon(
+                                  icon: Icon(
+                                    esDestacado
+                                        ? Icons.star_border
+                                        : Icons.star,
+                                    color: Colors.amber.shade700,
+                                  ),
+                                  label: Text(
+                                    esDestacado
+                                        ? 'Quitar Destacado VIP'
+                                        : 'Destacar Aviso (VIP)',
+                                  ),
+                                  onPressed: () async {
+                                    await http.put(
+                                      Uri.parse(
+                                        '$_baseUrl/api/admin/ventas/${venta['id']}/destacar',
                                       ),
-                                      label: Text(
-                                        esDestacado
-                                            ? 'Quitar Destacado'
-                                            : 'Destacar Aviso',
-                                      ),
-                                      onPressed: () async {
-                                        await http.put(
-                                          Uri.parse(
-                                            '$_baseUrl/api/admin/ventas/${venta['id']}/destacar',
-                                          ),
-                                          headers: {
-                                            'Content-Type': 'application/json',
-                                          },
-                                          body: json.encode({
-                                            'destacado': !esDestacado,
-                                          }),
-                                        );
-                                        if (ctx.mounted) Navigator.pop(ctx);
-                                        await _cargarVentas();
+                                      headers: {
+                                        'Content-Type': 'application/json',
                                       },
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  OutlinedButton.icon(
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: Colors.red,
-                                    ),
-                                    icon: const Icon(Icons.delete_outline),
-                                    label: const Text('Borrar'),
-                                    onPressed: () async {
-                                      await http.delete(
-                                        Uri.parse(
-                                          '$_baseUrl/api/ventas/${venta['id']}',
-                                        ),
-                                      );
-                                      if (ctx.mounted) Navigator.pop(ctx);
-                                      await _cargarVentas();
-                                      await _cargarContadorReportadas();
-                                    },
-                                  ),
-                                ],
+                                      body: json.encode({
+                                        'destacado': !esDestacado,
+                                      }),
+                                    );
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                    await _cargarVentas();
+                                  },
+                                ),
                               ),
                             ] else if (!esMia) ...[
                               Center(
@@ -1090,11 +1351,11 @@ class _VentasScreenState extends State<VentasScreen> {
   }
 
   // ==========================================================
-  // MIS PUBLICACIONES (MARCAR COMO VENDIDO O ELIMINAR)
+  // MIS PUBLICACIONES (EDITAR, MARCAR COMO VENDIDO O ELIMINAR)
   // ==========================================================
   Future<void> _mostrarMisPublicaciones() async {
-    final prefs = await SharedPreferences.getInstance();
-    final uid = prefs.getInt('profesional_id');
+    await _refrescarUsuarioId();
+    final uid = _usuarioId;
 
     if (uid == null) {
       if (!mounted) return;
@@ -1115,7 +1376,7 @@ class _VentasScreenState extends State<VentasScreen> {
         return StatefulBuilder(
           builder: (modalCtx, setModalState) {
             return SizedBox(
-              height: MediaQuery.of(context).size.height * 0.65,
+              height: MediaQuery.of(context).size.height * 0.68,
               child: FutureBuilder<http.Response>(
                 future: http.get(
                   Uri.parse('$_baseUrl/api/usuarios/$uid/ventas'),
@@ -1174,8 +1435,26 @@ class _VentasScreenState extends State<VentasScreen> {
                                   trailing: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
+                                      IconButton(
+                                        tooltip: 'Editar publicación',
+                                        icon: const Icon(
+                                          Icons.edit_outlined,
+                                          color: Color(0xFF0077B6),
+                                        ),
+                                        onPressed: () {
+                                          Navigator.pop(ctx);
+                                          _mostrarDialogoPublicar(
+                                            ventaExistente: v,
+                                          );
+                                        },
+                                      ),
                                       if (!vendido)
-                                        TextButton(
+                                        IconButton(
+                                          tooltip: 'Marcar como vendido',
+                                          icon: const Icon(
+                                            Icons.check_circle_outline,
+                                            color: Colors.green,
+                                          ),
                                           onPressed: () async {
                                             await http.put(
                                               Uri.parse(
@@ -1192,21 +1471,17 @@ class _VentasScreenState extends State<VentasScreen> {
                                             setModalState(() {});
                                             _cargarVentas();
                                           },
-                                          child: const Text('Vendido'),
                                         ),
                                       IconButton(
+                                        tooltip: 'Eliminar publicación',
                                         icon: const Icon(
                                           Icons.delete_outline,
                                           color: Colors.red,
                                         ),
                                         onPressed: () async {
-                                          await http.delete(
-                                            Uri.parse(
-                                              '$_baseUrl/api/ventas/${v['id']}',
-                                            ),
-                                          );
-                                          setModalState(() {});
-                                          _cargarVentas();
+                                          final ok =
+                                              await _confirmarYEliminarVenta(v);
+                                          if (ok) setModalState(() {});
                                         },
                                       ),
                                     ],
@@ -1263,7 +1538,7 @@ class _VentasScreenState extends State<VentasScreen> {
           'Vender',
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
-        onPressed: _mostrarDialogoPublicar,
+        onPressed: () => _mostrarDialogoPublicar(),
       ),
       body: Column(
         children: [
@@ -1330,12 +1605,7 @@ class _VentasScreenState extends State<VentasScreen> {
           // GRILLA DE PRODUCTOS
           Expanded(
             child: RefreshIndicator(
-              onRefresh: () async {
-                await Future.wait([
-                  _cargarVentas(),
-                  _cargarContadorReportadas(),
-                ]);
-              },
+              onRefresh: _cargarUsuarioYVentas,
               child: _isLoading
                   ? const Center(child: CircularProgressIndicator())
                   : _ventas.isEmpty
@@ -1400,7 +1670,8 @@ class _VentasScreenState extends State<VentasScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Expanded(
+                                AspectRatio(
+                                  aspectRatio: 1,
                                   child: Stack(
                                     fit: StackFit.expand,
                                     children: [
@@ -1408,6 +1679,7 @@ class _VentasScreenState extends State<VentasScreen> {
                                         Image.network(
                                           fotos.first,
                                           fit: BoxFit.cover,
+                                          alignment: Alignment.center,
                                         )
                                       else
                                         Container(
@@ -1468,6 +1740,29 @@ class _VentasScreenState extends State<VentasScreen> {
                                             ),
                                           ),
                                         ),
+                                      if (fotos.length > 1)
+                                        Positioned(
+                                          bottom: 6,
+                                          left: 6,
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: Colors.black54,
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              '📷 ${fotos.length}',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 10,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
                                       Positioned(
                                         bottom: 6,
                                         right: 6,
@@ -1494,43 +1789,52 @@ class _VentasScreenState extends State<VentasScreen> {
                                     ],
                                   ),
                                 ),
-                                Padding(
-                                  padding: const EdgeInsets.all(8),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        _formatearPrecio(v['precio']),
-                                        style: const TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.bold,
-                                          color: Color(0xFF0077B6),
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(8),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              _formatearPrecio(v['precio']),
+                                              style: const TextStyle(
+                                                fontSize: 15.5,
+                                                fontWeight: FontWeight.bold,
+                                                color: Color(0xFF0077B6),
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              v['titulo'] ?? '',
+                                              style: const TextStyle(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ],
                                         ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        v['titulo'] ?? '',
-                                        style: const TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
+                                        Text(
+                                          '📍 ${v['barrio'] ?? 'Tartagal'}',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: Colors.grey,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
                                         ),
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        '📍 ${v['barrio'] ?? 'Tartagal'}',
-                                        style: const TextStyle(
-                                          fontSize: 11,
-                                          color: Colors.grey,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ],

@@ -41,9 +41,121 @@ class _DashboardScreenState extends State<DashboardScreen> {
     cargarPerfilYGaleria();
   }
 
+  int _asInt(dynamic val) => int.tryParse(val?.toString() ?? '0') ?? 0;
+
+  String _cortarHora(dynamic raw, String fallback) {
+    final s = raw?.toString().trim() ?? '';
+    if (s.length >= 5 && s.contains(':')) {
+      return s.substring(0, 5);
+    }
+    return fallback;
+  }
+
+  String _normalizarUrlRed(String raw, String tipo) {
+    final limpio = raw.trim();
+    if (limpio.isEmpty) return '';
+    if (limpio.startsWith('http://') || limpio.startsWith('https://')) {
+      return limpio;
+    }
+    if (limpio.contains('.com') || limpio.contains('.ar')) {
+      return 'https://$limpio';
+    }
+    final usuario = limpio.replaceAll('@', '').trim();
+    if (tipo == 'instagram') {
+      return 'https://www.instagram.com/$usuario/';
+    }
+    return 'https://www.facebook.com/$usuario';
+  }
+
+  Future<void> _abrirEnlace(String raw, String tipo) async {
+    final urlStr = _normalizarUrlRed(raw, tipo);
+    if (urlStr.isEmpty) return;
+    try {
+      await launchUrl(Uri.parse(urlStr), mode: LaunchMode.externalApplication);
+    } catch (e) {
+      debugPrint('Error abriendo enlace: $e');
+    }
+  }
+
+  Future<void> _irAEditarPerfil() async {
+    if (perfilData == null) return;
+    final result = await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => EditarPerfilScreen(perfilData: perfilData!),
+      ),
+    );
+    if (result == true && mounted) {
+      setState(() => isLoading = true);
+      cargarPerfilYGaleria();
+    }
+  }
+
+  Widget _buildLogoInstagram({double size = 20}) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(size * 0.28),
+        gradient: const LinearGradient(
+          colors: [
+            Color(0xFFF58529),
+            Color(0xFFDD2A7B),
+            Color(0xFF8134AF),
+            Color(0xFF515BD4),
+          ],
+          begin: Alignment.bottomLeft,
+          end: Alignment.topRight,
+        ),
+      ),
+      child: Center(
+        child: Container(
+          width: size * 0.56,
+          height: size * 0.56,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(size * 0.16),
+            border: Border.all(color: Colors.white, width: size * 0.08),
+          ),
+          child: Center(
+            child: Container(
+              width: size * 0.24,
+              height: size * 0.24,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: size * 0.08),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLogoFacebook({double size = 20}) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: const BoxDecoration(
+        color: Color(0xFF1877F2),
+        shape: BoxShape.circle,
+      ),
+      child: Center(
+        child: Text(
+          'f',
+          style: TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.w900,
+            fontSize: size * 0.72,
+            height: 1.05,
+          ),
+        ),
+      ),
+    );
+  }
+
   bool _debeMostrarRecordatorioPago(Map<String, dynamic>? perfil) {
     if (perfil == null) return false;
-    final int planId = perfil['plan_id'] ?? 1;
+    final int planId = _asInt(perfil['plan_id']);
     if (planId <= 1) return false;
     if (perfil['estado_pago'] == 'pendiente') return false;
 
@@ -81,7 +193,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
           setState(() => miGaleria = json.decode(responseGaleria.body));
         }
 
-        // Cargar las notificaciones de actividad del negocio (suscriptores, reseñas, likes)
         final urlNotif = Uri.parse(
           'https://guia-norte-backend-q7ah.onrender.com/api/perfiles/${data['id']}/notificaciones-actividad',
         );
@@ -119,12 +230,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
           padding: const EdgeInsets.all(16.0),
           child: Column(
             children: [
-              Row(
+              const Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Icon(Icons.notifications_active, color: Colors.amber),
-                  const SizedBox(width: 8),
-                  const Text(
+                  Icon(Icons.notifications_active, color: Colors.amber),
+                  SizedBox(width: 8),
+                  Text(
                     'Actividad de mi Negocio',
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                   ),
@@ -208,7 +319,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final picker = ImagePicker();
     final XFile? imagen = await picker.pickImage(
       source: ImageSource.gallery,
-      imageQuality: 80,
+      imageQuality: 85,
     );
     if (imagen == null) return;
 
@@ -218,7 +329,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       aspectRatio: const CropAspectRatio(ratioX: 16, ratioY: 9),
       uiSettings: [
         AndroidUiSettings(
-          toolbarTitle: 'Encuadrar Portada',
+          toolbarTitle: 'Centrar y Encuadrar Portada',
           toolbarColor: const Color(0xFF0b0f19),
           toolbarWidgetColor: Colors.white,
           lockAspectRatio: true,
@@ -386,11 +497,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
     String nombrePlan,
     String precioMensual,
     String precioAnual,
-    String linkMp,
-  ) async {
+    String linkMp, {
+    bool esRenovacion = false,
+  }) async {
     String metodoElegido = 'Transferencia Bancaria / Alias';
     String periodoElegido = 'mensual';
     final comprobanteCtrl = TextEditingController();
+    bool enviando = false;
 
     await showModalBottomSheet(
       context: context,
@@ -418,7 +531,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Activar $nombrePlan ($precioMostrar)',
+                      '${esRenovacion ? "Renovar" : "Activar"} $nombrePlan ($precioMostrar)',
                       style: const TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.bold,
@@ -557,46 +670,89 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           backgroundColor: Colors.green,
                           foregroundColor: Colors.white,
                         ),
-                        icon: const Icon(Icons.check_circle),
-                        label: const Text(
-                          'Ya pagué - Enviar para Verificación',
-                        ),
-                        onPressed: () async {
-                          if (comprobanteCtrl.text.trim().isEmpty) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Por favor escribe el Nº de comprobante o nombre de quien transfirió',
+                        icon: enviando
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
                                 ),
-                                backgroundColor: Colors.deepOrange,
-                              ),
-                            );
-                            return;
-                          }
-                          Navigator.pop(ctx);
-                          await http.post(
-                            Uri.parse(
-                              'https://guia-norte-backend-q7ah.onrender.com/api/perfiles/${perfilData!['id']}/solicitar-plan',
-                            ),
-                            headers: {'Content-Type': 'application/json'},
-                            body: json.encode({
-                              'plan_solicitado_id': planId,
-                              'periodo_pago': periodoElegido,
-                              'metodo_pago': metodoElegido,
-                              'comprobante_info': comprobanteCtrl.text.trim(),
-                            }),
-                          );
-                          if (!mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                '¡Solicitud enviada! Verificaremos tu depósito y daremos de alta tu plan.',
-                              ),
-                              backgroundColor: Colors.green,
-                            ),
-                          );
-                          cargarPerfilYGaleria();
-                        },
+                              )
+                            : const Icon(Icons.check_circle),
+                        label: Text(
+                          enviando
+                              ? 'Enviando solicitud...'
+                              : 'Ya pagué - Enviar para Verificación',
+                        ),
+                        onPressed: enviando
+                            ? null
+                            : () async {
+                                if (comprobanteCtrl.text.trim().isEmpty) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Por favor escribe el Nº de comprobante o nombre de quien transfirió',
+                                      ),
+                                      backgroundColor: Colors.deepOrange,
+                                    ),
+                                  );
+                                  return;
+                                }
+
+                                setModalState(() => enviando = true);
+                                try {
+                                  final resp = await http.post(
+                                    Uri.parse(
+                                      'https://guia-norte-backend-q7ah.onrender.com/api/perfiles/${perfilData!['id']}/solicitar-plan',
+                                    ),
+                                    headers: {
+                                      'Content-Type': 'application/json',
+                                    },
+                                    body: json.encode({
+                                      'plan_solicitado_id': planId,
+                                      'periodo_pago': periodoElegido,
+                                      'metodo_pago': metodoElegido,
+                                      'comprobante_info': comprobanteCtrl.text
+                                          .trim(),
+                                    }),
+                                  );
+
+                                  if (resp.statusCode == 200) {
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                    if (!mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          '¡Solicitud enviada! Verificaremos tu depósito y activaremos tu plan.',
+                                        ),
+                                        backgroundColor: Colors.green,
+                                      ),
+                                    );
+                                    cargarPerfilYGaleria();
+                                  } else {
+                                    setModalState(() => enviando = false);
+                                    if (!mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'No se pudo enviar la solicitud. Intentá nuevamente.',
+                                        ),
+                                        backgroundColor: Colors.red,
+                                      ),
+                                    );
+                                  }
+                                } catch (e) {
+                                  setModalState(() => enviando = false);
+                                  if (!mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Error de conexión: $e'),
+                                      backgroundColor: Colors.red,
+                                    ),
+                                  );
+                                }
+                              },
                       ),
                     ),
                   ],
@@ -610,7 +766,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _subirFotoGaleria() async {
-    final int planActual = perfilData?['plan_id'] ?? 1;
+    final int planActual = _asInt(perfilData?['plan_id']);
     final int limiteFotos = planActual == 3 ? 20 : (planActual == 2 ? 10 : 3);
     final int fotosActuales = miGaleria
         .where((item) => (item['tipo'] ?? 'imagen') == 'imagen')
@@ -684,7 +840,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _subirVideoGaleria() async {
-    final int planActual = perfilData?['plan_id'] ?? 1;
+    final int planActual = _asInt(perfilData?['plan_id']);
     if (planActual != 3) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -780,7 +936,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final int planActual = perfilData?['plan_id'] ?? 1;
+    final int planActual = _asInt(perfilData?['plan_id']) == 0
+        ? 1
+        : _asInt(perfilData?['plan_id']);
     final int limiteFotos = planActual == 3 ? 20 : (planActual == 2 ? 10 : 3);
     final int fotosSubidas = miGaleria
         .where((item) => (item['tipo'] ?? 'imagen') == 'imagen')
@@ -796,6 +954,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final bool mostrarAlertaRenovacion = _debeMostrarRecordatorioPago(
       perfilData,
     );
+
+    final String igText = (perfilData?['instagram'] ?? '').toString().trim();
+    final String fbText = (perfilData?['facebook'] ?? '').toString().trim();
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
@@ -904,7 +1065,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ),
                       const SizedBox(height: 16),
                       Text(
-                        'Con tu cuenta puedes guardar comercios en Favoritos, suscribirte a tiendas VIP y dejar reseñas en Tartagal.',
+                        'Con tu cuenta puedes guardar comercios en Favoritos, suscribirte a tiendas y dejar reseñas en Tartagal.',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 13,
@@ -1033,7 +1194,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 ),
                                 const SizedBox(height: 6),
                                 Text(
-                                  '${perfilData!['visitas_perfil'] ?? 0}',
+                                  '${_asInt(perfilData!['visitas_perfil'])}',
                                   style: TextStyle(
                                     fontSize: 19,
                                     fontWeight: FontWeight.bold,
@@ -1071,7 +1232,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 ),
                                 const SizedBox(height: 6),
                                 Text(
-                                  '${perfilData!['clics_whatsapp'] ?? 0}',
+                                  '${_asInt(perfilData!['clics_whatsapp'])}',
                                   style: TextStyle(
                                     fontSize: 19,
                                     fontWeight: FontWeight.bold,
@@ -1109,7 +1270,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 ),
                                 const SizedBox(height: 6),
                                 Text(
-                                  '${perfilData!['total_suscriptores'] ?? 0}',
+                                  '${_asInt(perfilData!['total_suscriptores'])}',
                                   style: TextStyle(
                                     fontSize: 19,
                                     fontWeight: FontWeight.bold,
@@ -1155,7 +1316,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 ),
                                 const SizedBox(width: 8),
                                 Text(
-                                  '${perfilData!['total_likes'] ?? 0} Me gusta',
+                                  '${_asInt(perfilData!['total_likes'])} Me gusta',
                                   style: const TextStyle(
                                     fontWeight: FontWeight.bold,
                                     fontSize: 13,
@@ -1189,7 +1350,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 ),
                                 const SizedBox(width: 8),
                                 Text(
-                                  '${perfilData!['total_dislikes'] ?? 0} No me gusta',
+                                  '${_asInt(perfilData!['total_dislikes'])} No me gusta',
                                   style: const TextStyle(
                                     fontWeight: FontWeight.bold,
                                     fontSize: 13,
@@ -1204,7 +1365,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     const SizedBox(height: 24),
 
                     // ==========================================
-                    // TARJETA PRINCIPAL DE PERFIL Y FOTO DE PORTADA EXCLUSIVA
+                    // TARJETA PRINCIPAL DE PERFIL Y PORTADA CENTRADA 16:9
                     // ==========================================
                     Container(
                       decoration: BoxDecoration(
@@ -1219,69 +1380,85 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         children: [
                           GestureDetector(
                             onTap: _cambiarFotoPortada,
-                            child: Container(
-                              height: 125,
-                              width: double.infinity,
-                              decoration: BoxDecoration(
-                                color: isDark
-                                    ? const Color(0xFF1E293B)
-                                    : Colors.blue.shade50,
-                                image:
-                                    perfilData!['portada_url'] != null &&
-                                        perfilData!['portada_url']
-                                            .toString()
-                                            .isNotEmpty
-                                    ? DecorationImage(
-                                        image: NetworkImage(
-                                          perfilData!['portada_url'],
-                                        ),
-                                        fit: BoxFit.cover,
-                                      )
-                                    : null,
-                              ),
-                              child: Stack(
-                                children: [
-                                  Container(color: Colors.black26),
-                                  Center(
-                                    child: isUploadingPortada
-                                        ? const CircularProgressIndicator(
-                                            color: Colors.white,
-                                          )
-                                        : Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 12,
-                                              vertical: 6,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: Colors.black54,
-                                              borderRadius:
-                                                  BorderRadius.circular(20),
-                                            ),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                const Icon(
-                                                  Icons.panorama,
-                                                  color: Colors.white,
-                                                  size: 16,
-                                                ),
-                                                const SizedBox(width: 6),
-                                                Text(
-                                                  perfilData!['portada_url'] !=
-                                                          null
-                                                      ? 'Cambiar Foto de Portada'
-                                                      : 'Subir Foto de Portada Exclusiva',
-                                                  style: const TextStyle(
-                                                    color: Colors.white,
-                                                    fontSize: 12,
-                                                    fontWeight: FontWeight.bold,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
+                            child: AspectRatio(
+                              aspectRatio: 16 / 9,
+                              child: Container(
+                                width: double.infinity,
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? const Color(0xFF1E293B)
+                                      : Colors.blue.shade50,
+                                  image:
+                                      perfilData!['portada_url'] != null &&
+                                          perfilData!['portada_url']
+                                              .toString()
+                                              .isNotEmpty
+                                      ? DecorationImage(
+                                          image: NetworkImage(
+                                            perfilData!['portada_url'],
                                           ),
-                                  ),
-                                ],
+                                          fit: BoxFit.cover,
+                                          alignment: Alignment.center,
+                                        )
+                                      : null,
+                                ),
+                                child: Stack(
+                                  children: [
+                                    Container(color: Colors.black26),
+                                    Positioned(
+                                      bottom: 10,
+                                      right: 10,
+                                      child: isUploadingPortada
+                                          ? const CircleAvatar(
+                                              backgroundColor: Colors.black54,
+                                              child: SizedBox(
+                                                width: 18,
+                                                height: 18,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                      color: Colors.white,
+                                                      strokeWidth: 2,
+                                                    ),
+                                              ),
+                                            )
+                                          : Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 12,
+                                                    vertical: 6,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color: Colors.black54,
+                                                borderRadius:
+                                                    BorderRadius.circular(20),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  const Icon(
+                                                    Icons.panorama,
+                                                    color: Colors.white,
+                                                    size: 16,
+                                                  ),
+                                                  const SizedBox(width: 6),
+                                                  Text(
+                                                    perfilData!['portada_url'] !=
+                                                            null
+                                                        ? 'Cambiar Portada'
+                                                        : 'Subir Portada',
+                                                    style: const TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: 12,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
@@ -1321,7 +1498,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 ),
                                 const SizedBox(height: 12),
                                 Text(
-                                  perfilData!['nombre_comercial'],
+                                  perfilData!['nombre_comercial'] ?? '',
                                   style: TextStyle(
                                     fontSize: 22,
                                     fontWeight: FontWeight.bold,
@@ -1347,7 +1524,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 ],
                                 const SizedBox(height: 8),
                                 Text(
-                                  'Horario: ${perfilData!['hora_apertura'] ?? '08:00'} a ${perfilData!['hora_cierre'] ?? '18:00'}',
+                                  'Horario: ${_cortarHora(perfilData!['hora_apertura'], '08:00')} a ${_cortarHora(perfilData!['hora_cierre'], '20:00')}',
                                   style: TextStyle(
                                     color: Theme.of(context)
                                         .textTheme
@@ -1356,7 +1533,82 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                     fontWeight: FontWeight.bold,
                                   ),
                                 ),
-                                const SizedBox(height: 16),
+                                const SizedBox(height: 14),
+
+                                // LOGOS Y ACCESO RÁPIDO A INSTAGRAM Y FACEBOOK
+                                Wrap(
+                                  alignment: WrapAlignment.center,
+                                  spacing: 10,
+                                  runSpacing: 8,
+                                  children: [
+                                    OutlinedButton.icon(
+                                      onPressed: igText.isNotEmpty
+                                          ? () => _abrirEnlace(
+                                              igText,
+                                              'instagram',
+                                            )
+                                          : _irAEditarPerfil,
+                                      icon: _buildLogoInstagram(size: 18),
+                                      label: Text(
+                                        igText.isNotEmpty
+                                            ? 'Instagram'
+                                            : '+ Instagram',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 12.5,
+                                          color: igText.isNotEmpty
+                                              ? const Color(0xFFDD2A7B)
+                                              : Colors.grey,
+                                        ),
+                                      ),
+                                      style: OutlinedButton.styleFrom(
+                                        side: BorderSide(
+                                          color: igText.isNotEmpty
+                                              ? const Color(0xFFDD2A7B)
+                                              : Colors.grey.shade400,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            20,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    OutlinedButton.icon(
+                                      onPressed: fbText.isNotEmpty
+                                          ? () =>
+                                                _abrirEnlace(fbText, 'facebook')
+                                          : _irAEditarPerfil,
+                                      icon: _buildLogoFacebook(size: 18),
+                                      label: Text(
+                                        fbText.isNotEmpty
+                                            ? 'Facebook'
+                                            : '+ Facebook',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 12.5,
+                                          color: fbText.isNotEmpty
+                                              ? const Color(0xFF1877F2)
+                                              : Colors.grey,
+                                        ),
+                                      ),
+                                      style: OutlinedButton.styleFrom(
+                                        side: BorderSide(
+                                          color: fbText.isNotEmpty
+                                              ? const Color(0xFF1877F2)
+                                              : Colors.grey.shade400,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            20,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+
+                                const SizedBox(height: 14),
                                 if (perfilData!['descripcion'] != null &&
                                     perfilData!['descripcion']
                                         .toString()
@@ -1397,27 +1649,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 SizedBox(
                                   width: double.infinity,
                                   child: OutlinedButton.icon(
-                                    onPressed: () async {
-                                      final result = await Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (context) =>
-                                              EditarPerfilScreen(
-                                                perfilData: perfilData!,
-                                              ),
-                                        ),
-                                      );
-                                      if (result == true) {
-                                        setState(() => isLoading = true);
-                                        cargarPerfilYGaleria();
-                                      }
-                                    },
+                                    onPressed: _irAEditarPerfil,
                                     icon: Icon(
                                       Icons.edit,
                                       color: Theme.of(context).primaryColor,
                                     ),
                                     label: Text(
-                                      'Editar mis datos, logo, web y rubro',
+                                      'Editar datos, redes, horario y rubro',
                                       style: TextStyle(
                                         color: Theme.of(context).primaryColor,
                                       ),
@@ -1684,7 +1922,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     const SizedBox(height: 24),
 
                     // ==========================================
-                    // SECCIÓN PLAN Y VERIFICACIÓN DE PAGO
+                    // SECCIÓN PLAN, RENOVACIÓN Y VERIFICACIÓN DE PAGO
                     // ==========================================
                     Container(
                       padding: const EdgeInsets.all(20.0),
@@ -1698,17 +1936,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
+                            runSpacing: 6,
                             children: [
-                              const Text('Plan Actual'),
+                              const Text(
+                                'Plan Actual:',
+                                style: TextStyle(fontWeight: FontWeight.bold),
+                              ),
                               Chip(
                                 label: Text(
                                   planActual == 3
-                                      ? 'PREMIUM (20 Fotos + 2 Videos)'
+                                      ? 'PREMIUM (20 Fotos + 2 Videos • 15 Ventas)'
                                       : (planActual == 2
-                                            ? 'MEDIO (10 Fotos)'
-                                            : 'BÁSICO (3 Fotos)'),
+                                            ? 'MEDIO (10 Fotos • 15 Ventas)'
+                                            : 'BÁSICO (3 Fotos • 3 Ventas)'),
+                                  style: const TextStyle(fontSize: 12),
                                 ),
                               ),
                             ],
@@ -1716,7 +1961,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           if (perfilData!['fecha_vencimiento_plan'] != null &&
                               planActual > 1)
                             Padding(
-                              padding: const EdgeInsets.only(top: 4.0),
+                              padding: const EdgeInsets.only(top: 6.0),
                               child: Text(
                                 '📅 Vencimiento actual: ${perfilData!['fecha_vencimiento_plan'].toString().split('T')[0]}',
                                 style: const TextStyle(
@@ -1743,7 +1988,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                   SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
-                                      'Tu pago está en verificación. Apenas confirmemos el depósito se activará tu nuevo plan.',
+                                      'Tu pago está en verificación. Apenas confirmemos el depósito se activará tu plan.',
                                       style: TextStyle(fontSize: 13),
                                     ),
                                   ),
@@ -1752,29 +1997,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             ),
                           ],
                           const SizedBox(height: 16),
-                          if (planActual != 3) ...[
-                            if (planActual == 1)
-                              SizedBox(
-                                width: double.infinity,
-                                child: ElevatedButton.icon(
-                                  onPressed: () => _mostrarDialogoPagoPlan(
-                                    2,
-                                    'Plan Medio',
-                                    '\$5.000/mes',
-                                    '\$50.000/año',
-                                    'https://mpago.la/1ygAvpA',
-                                  ),
-                                  icon: const Icon(Icons.arrow_upward),
-                                  label: const Text(
-                                    'Activar Plan Medio (\$5.000/mes - 10 Fotos)',
-                                  ),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: Colors.blueAccent,
-                                    foregroundColor: Colors.white,
-                                  ),
+
+                          // BOTONES DE ACTIVACIÓN / RENOVACIÓN SEGÚN PLAN ACTUAL
+                          if (planActual == 1) ...[
+                            SizedBox(
+                              width: double.infinity,
+                              child: ElevatedButton.icon(
+                                onPressed: () => _mostrarDialogoPagoPlan(
+                                  2,
+                                  'Plan Medio',
+                                  '\$5.000/mes',
+                                  '\$50.000/año',
+                                  'https://mpago.la/1ygAvpA',
+                                ),
+                                icon: const Icon(Icons.arrow_upward),
+                                label: const Text(
+                                  'Activar Plan Medio (\$5.000/mes)',
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: Colors.blueAccent,
+                                  foregroundColor: Colors.white,
                                 ),
                               ),
-                            const SizedBox(height: 12),
+                            ),
+                            const SizedBox(height: 10),
                             SizedBox(
                               width: double.infinity,
                               child: ElevatedButton.icon(
@@ -1795,7 +2041,69 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 ),
                               ),
                             ),
+                          ] else if (planActual == 2) ...[
+                            SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton.icon(
+                                onPressed: () => _mostrarDialogoPagoPlan(
+                                  2,
+                                  'Plan Medio',
+                                  '\$5.000/mes',
+                                  '\$50.000/año',
+                                  'https://mpago.la/1ygAvpA',
+                                  esRenovacion: true,
+                                ),
+                                icon: const Icon(Icons.autorenew),
+                                label: const Text(
+                                  'Renovar Plan Medio (\$5.000/mes)',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            SizedBox(
+                              width: double.infinity,
+                              child: ElevatedButton.icon(
+                                onPressed: () => _mostrarDialogoPagoPlan(
+                                  3,
+                                  'Plan Premium',
+                                  '\$20.000/mes',
+                                  '\$200.000/año',
+                                  'https://mpago.la/2TWNwfq',
+                                ),
+                                icon: const Icon(Icons.star),
+                                label: const Text(
+                                  'Subir a Plan Premium VIP (\$20.000/mes)',
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: Colors.amber,
+                                  foregroundColor: Colors.black87,
+                                ),
+                              ),
+                            ),
+                          ] else ...[
+                            SizedBox(
+                              width: double.infinity,
+                              child: ElevatedButton.icon(
+                                onPressed: () => _mostrarDialogoPagoPlan(
+                                  3,
+                                  'Plan Premium',
+                                  '\$20.000/mes',
+                                  '\$200.000/año',
+                                  'https://mpago.la/2TWNwfq',
+                                  esRenovacion: true,
+                                ),
+                                icon: const Icon(Icons.autorenew),
+                                label: const Text(
+                                  'Renovar Plan Premium (\$20.000/mes)',
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: Colors.amber,
+                                  foregroundColor: Colors.black87,
+                                ),
+                              ),
+                            ),
                           ],
+
                           const SizedBox(height: 24),
                           Divider(
                             color: isDark ? Colors.white24 : Colors.black12,

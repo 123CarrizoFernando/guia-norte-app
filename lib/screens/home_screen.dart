@@ -362,10 +362,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: ListView.separated(
                     controller: scrollCtrl,
                     itemCount: categoriasAlfabeticas.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    separatorBuilder: (_, _) => const Divider(height: 1),
                     itemBuilder: (_, i) {
                       final cat = categoriasAlfabeticas[i];
-                      final int cantRubros = cat['cantidad_rubros'] ?? 0;
                       return ListTile(
                         leading: CircleAvatar(
                           backgroundColor: const Color(0xFF00B4D8)
@@ -380,7 +379,6 @@ class _HomeScreenState extends State<HomeScreen> {
                           cat['nombre'].toString(),
                           style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
-                        subtitle: Text('$cantRubros rubro(s)'),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () {
                           Navigator.pop(ctx);
@@ -751,7 +749,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 fit: StackFit.expand,
                 children: [
                   if (imagenPortada != null && imagenPortada.isNotEmpty)
-                    Image.network(imagenPortada, fit: BoxFit.cover)
+                    Image.network(
+                      imagenPortada,
+                      fit: BoxFit.cover,
+                      alignment: Alignment.center,
+                    )
                   else
                     Container(
                       decoration: const BoxDecoration(
@@ -1102,7 +1104,6 @@ class _HomeScreenState extends State<HomeScreen> {
                       itemCount: categoriasAlfabeticas.length,
                       itemBuilder: (context, index) {
                         final cat = categoriasAlfabeticas[index];
-                        final int cantRubros = cat['cantidad_rubros'] ?? 0;
 
                         return ListTile(
                           leading: Icon(
@@ -1110,7 +1111,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             color: isDark ? Colors.white70 : Colors.black54,
                           ),
                           title: Text(
-                            '${cat['nombre']} ($cantRubros)',
+                            cat['nombre'].toString(),
                             style: TextStyle(
                               color: Theme.of(context)
                                   .textTheme
@@ -1547,7 +1548,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
 
-                // VISTA PREVIA DE VENTAS DE TARTAGAL
+                // VISTA PREVIA DE PUBLICACIONES EN VENTAS DE TARTAGAL
                 if (ventasRecientes.isNotEmpty) ...[
                   const SizedBox(height: 20),
                   Padding(
@@ -1556,7 +1557,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const Text(
-                          '🏷️ Últimas Ventas en Tartagal',
+                          '🏷️ Últimas Publicaciones en Tartagal',
                           style: TextStyle(
                             fontSize: 17,
                             fontWeight: FontWeight.bold,
@@ -1624,6 +1625,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                           foto,
                                           width: double.infinity,
                                           fit: BoxFit.cover,
+                                          alignment: Alignment.center,
                                         )
                                       : Container(
                                           color: isDark

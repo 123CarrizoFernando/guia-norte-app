@@ -28,6 +28,9 @@ class PerfilDetalleScreen extends StatefulWidget {
 }
 
 class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
+  static const String _baseUrl = 'https://guia-norte-backend-q7ah.onrender.com';
+
+  late Map<String, dynamic> perfilActual;
   List<dynamic> resenas = [];
   List<dynamic> galeria = [];
   List<dynamic> profesionalesSimilares = [];
@@ -40,19 +43,24 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
   int totalLikes = 0;
   int totalDislikes = 0;
   String? miReaccion; // 'like', 'dislike' o null
+  bool _votandoReaccion = false;
 
   final _nombreAutorController = TextEditingController();
   final _comentarioController = TextEditingController();
   int _estrellasSeleccionadas = 5;
   bool _enviandoResena = false;
 
+  int _asInt(dynamic val) => int.tryParse(val?.toString() ?? '0') ?? 0;
+
   @override
   void initState() {
     super.initState();
-    totalSuscriptores = widget.perfil['total_suscriptores'] ?? 0;
-    totalLikes = widget.perfil['total_likes'] ?? 0;
-    totalDislikes = widget.perfil['total_dislikes'] ?? 0;
+    perfilActual = Map<String, dynamic>.from(widget.perfil);
+    totalSuscriptores = _asInt(perfilActual['total_suscriptores']);
+    totalLikes = _asInt(perfilActual['total_likes']);
+    totalDislikes = _asInt(perfilActual['total_dislikes']);
 
+    _refrescarDatosPerfil();
     fetchResenas();
     fetchGaleria();
     verificarSiEsFavorito();
@@ -65,7 +73,7 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
       _nombreAutorController.text = user.displayName!;
     }
 
-    if (widget.perfil['plan_id'] != 3) {
+    if (_asInt(perfilActual['plan_id']) != 3) {
       _cargarCompetencia();
     }
   }
@@ -77,6 +85,31 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
     super.dispose();
   }
 
+  // ==========================================
+  // REFRESCAR DATOS FRESCOS DEL PERFIL (MG, SUSCRIPTORES, REDES, PLAN)
+  // ==========================================
+  Future<void> _refrescarDatosPerfil() async {
+    try {
+      final res = await http.get(
+        Uri.parse('$_baseUrl/api/perfiles/${perfilActual['id']}'),
+      );
+      if (res.statusCode == 200 && mounted) {
+        final Map<String, dynamic> fresh = json.decode(res.body);
+        setState(() {
+          perfilActual = {...perfilActual, ...fresh};
+          totalLikes = _asInt(perfilActual['total_likes']);
+          totalDislikes = _asInt(perfilActual['total_dislikes']);
+          totalSuscriptores = _asInt(perfilActual['total_suscriptores']);
+          widget.perfil['total_likes'] = totalLikes;
+          widget.perfil['total_dislikes'] = totalDislikes;
+          widget.perfil['total_suscriptores'] = totalSuscriptores;
+        });
+      }
+    } catch (e) {
+      debugPrint('Error refrescando perfil: $e');
+    }
+  }
+
   String _obtenerMiniaturaCloudinary(String url, String? tipo) {
     if (tipo == 'video' && url.contains('/video/upload/')) {
       return url.replaceAll(RegExp(r'\.[a-zA-Z0-9]+$'), '.jpg');
@@ -84,12 +117,96 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
     return url;
   }
 
+  String _normalizarUrlRed(String raw, String tipo) {
+    final limpio = raw.trim();
+    if (limpio.isEmpty) return '';
+    if (limpio.startsWith('http://') || limpio.startsWith('https://')) {
+      return limpio;
+    }
+    if (limpio.contains('.com') ||
+        limpio.contains('.ar') ||
+        limpio.contains('.net') ||
+        limpio.contains('.org')) {
+      return 'https://$limpio';
+    }
+    final usuario = limpio.replaceAll('@', '').trim();
+    if (tipo == 'instagram') {
+      return 'https://www.instagram.com/$usuario/';
+    }
+    if (tipo == 'facebook') {
+      return 'https://www.facebook.com/$usuario';
+    }
+    return 'https://$limpio';
+  }
+
+  Widget _buildLogoInstagram({double size = 20}) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(size * 0.28),
+        gradient: const LinearGradient(
+          colors: [
+            Color(0xFFF58529),
+            Color(0xFFDD2A7B),
+            Color(0xFF8134AF),
+            Color(0xFF515BD4),
+          ],
+          begin: Alignment.bottomLeft,
+          end: Alignment.topRight,
+        ),
+      ),
+      child: Center(
+        child: Container(
+          width: size * 0.56,
+          height: size * 0.56,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(size * 0.16),
+            border: Border.all(color: Colors.white, width: size * 0.08),
+          ),
+          child: Center(
+            child: Container(
+              width: size * 0.24,
+              height: size * 0.24,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: size * 0.08),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLogoFacebook({double size = 20}) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: const BoxDecoration(
+        color: Color(0xFF1877F2),
+        shape: BoxShape.circle,
+      ),
+      child: Center(
+        child: Text(
+          'f',
+          style: TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.w900,
+            fontSize: size * 0.72,
+            height: 1.05,
+          ),
+        ),
+      ),
+    );
+  }
+
   // ==========================================
   // LÓGICA DE LIKES Y DISLIKES
   // ==========================================
   Future<void> cargarMiReaccionLocal() async {
     final prefs = await SharedPreferences.getInstance();
-    final String key = 'reaccion_perfil_${widget.perfil['id']}';
+    final String key = 'reaccion_perfil_${perfilActual['id']}';
     if (mounted) {
       setState(() {
         miReaccion = prefs.getString(key);
@@ -98,8 +215,11 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
   }
 
   Future<void> _votarReaccion(String tipoClickeado) async {
+    if (_votandoReaccion) return;
+    _votandoReaccion = true;
+
     final prefs = await SharedPreferences.getInstance();
-    final String key = 'reaccion_perfil_${widget.perfil['id']}';
+    final String key = 'reaccion_perfil_${perfilActual['id']}';
     final String? reaccionAnterior = miReaccion;
     final String nuevaReaccion = (reaccionAnterior == tipoClickeado)
         ? 'ninguno'
@@ -107,9 +227,7 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
 
     try {
       final res = await http.post(
-        Uri.parse(
-          'https://guia-norte-backend-q7ah.onrender.com/api/perfiles/${widget.perfil['id']}/reaccion',
-        ),
+        Uri.parse('$_baseUrl/api/perfiles/${perfilActual['id']}/reaccion'),
         headers: {'Content-Type': 'application/json'},
         body: json.encode({
           'tipo': nuevaReaccion,
@@ -128,15 +246,28 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
         if (mounted) {
           setState(() {
             miReaccion = nuevaReaccion == 'ninguno' ? null : nuevaReaccion;
-            totalLikes = data['total_likes'] ?? totalLikes;
-            totalDislikes = data['total_dislikes'] ?? totalDislikes;
+            totalLikes = _asInt(data['total_likes']);
+            totalDislikes = _asInt(data['total_dislikes']);
+            perfilActual['total_likes'] = totalLikes;
+            perfilActual['total_dislikes'] = totalDislikes;
             widget.perfil['total_likes'] = totalLikes;
             widget.perfil['total_dislikes'] = totalDislikes;
           });
         }
+      } else if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'No se pudo registrar tu reacción. Intentá de nuevo.',
+            ),
+            backgroundColor: Colors.orange,
+          ),
+        );
       }
     } catch (e) {
       debugPrint('Error votando reacción: $e');
+    } finally {
+      _votandoReaccion = false;
     }
   }
 
@@ -228,7 +359,7 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
                     Navigator.pop(ctx);
                     await http.post(
                       Uri.parse(
-                        'https://guia-norte-backend-q7ah.onrender.com/api/perfiles/${widget.perfil['id']}/reportar',
+                        '$_baseUrl/api/perfiles/${perfilActual['id']}/reportar',
                       ),
                       headers: {'Content-Type': 'application/json'},
                       body: json.encode({
@@ -257,7 +388,7 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
   }
 
   // ==========================================
-  // LÓGICA DE SUSCRIPCIÓN AL NEGOCIO PREMIUM
+  // LÓGICA DE SUSCRIPCIÓN (PLAN MEDIO Y PLAN PREMIUM)
   // ==========================================
   Future<void> verificarSiEstaSuscrito() async {
     final prefs = await SharedPreferences.getInstance();
@@ -265,7 +396,7 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
         prefs.getStringList('suscripciones_negocios') ?? [];
     if (mounted) {
       setState(() {
-        isSubscribed = subs.contains(widget.perfil['id'].toString());
+        isSubscribed = subs.contains(perfilActual['id'].toString());
       });
     }
   }
@@ -274,11 +405,11 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
     final prefs = await SharedPreferences.getInstance();
     final List<String> subs =
         prefs.getStringList('suscripciones_negocios') ?? [];
-    final String idStr = widget.perfil['id'].toString();
+    final String idStr = perfilActual['id'].toString();
     final bool nuevaSuscripcion = !isSubscribed;
 
     if (nuevaSuscripcion) {
-      subs.add(idStr);
+      if (!subs.contains(idStr)) subs.add(idStr);
       if (!kIsWeb) {
         try {
           await FirebaseMessaging.instance.subscribeToTopic('negocio_$idStr');
@@ -298,9 +429,7 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
 
     try {
       final res = await http.post(
-        Uri.parse(
-          'https://guia-norte-backend-q7ah.onrender.com/api/perfiles/$idStr/suscripcion',
-        ),
+        Uri.parse('$_baseUrl/api/perfiles/$idStr/suscripcion'),
         headers: {'Content-Type': 'application/json'},
         body: json.encode({
           'accion': nuevaSuscripcion ? 'suscribir' : 'desuscribir',
@@ -308,13 +437,14 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
       );
       if (res.statusCode == 200) {
         final data = json.decode(res.body);
-        totalSuscriptores = data['total_suscriptores'] ?? totalSuscriptores;
+        totalSuscriptores = _asInt(data['total_suscriptores']);
       }
     } catch (_) {}
 
     if (mounted) {
       setState(() {
         isSubscribed = nuevaSuscripcion;
+        perfilActual['total_suscriptores'] = totalSuscriptores;
         widget.perfil['total_suscriptores'] = totalSuscriptores;
       });
       ScaffoldMessenger.of(context).showSnackBar(
@@ -332,11 +462,11 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
 
   Future<void> _cargarCompetencia() async {
     try {
-      final nombreComercial = widget.perfil['nombre_comercial'];
+      final nombreComercial = perfilActual['nombre_comercial'];
       if (nombreComercial == null) return;
 
       final url = Uri.parse(
-        'https://guia-norte-backend-q7ah.onrender.com/api/buscar?q=${Uri.encodeComponent(nombreComercial)}',
+        '$_baseUrl/api/buscar?q=${Uri.encodeComponent(nombreComercial)}',
       );
       final response = await http.get(url);
 
@@ -345,7 +475,7 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
         if (mounted) {
           setState(() {
             profesionalesSimilares = todos
-                .where((p) => p['id'] != widget.perfil['id'])
+                .where((p) => p['id'] != perfilActual['id'])
                 .toList();
           });
         }
@@ -355,8 +485,10 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
     }
   }
 
-  Future<void> _abrirRedSocial(String urlString) async {
-    final Uri url = Uri.parse(urlString);
+  Future<void> _abrirRedSocial(String rawUrl, String tipo) async {
+    final String urlFinal = _normalizarUrlRed(rawUrl, tipo);
+    if (urlFinal.isEmpty) return;
+    final Uri url = Uri.parse(urlFinal);
     try {
       await launchUrl(url, mode: LaunchMode.externalApplication);
     } catch (e) {
@@ -367,7 +499,7 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
   Future<void> registrarVisita() async {
     try {
       final url = Uri.parse(
-        'https://guia-norte-backend-q7ah.onrender.com/api/perfiles/${widget.perfil['id']}/visita',
+        '$_baseUrl/api/perfiles/${perfilActual['id']}/visita',
       );
       await http.post(url);
     } catch (e) {
@@ -378,14 +510,14 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
   Future<void> _contactarWhatsApp() async {
     try {
       final url = Uri.parse(
-        'https://guia-norte-backend-q7ah.onrender.com/api/perfiles/${widget.perfil['id']}/clic-whatsapp',
+        '$_baseUrl/api/perfiles/${perfilActual['id']}/clic-whatsapp',
       );
       await http.post(url);
     } catch (e) {
       debugPrint('Error registrando clic: $e');
     }
 
-    final telefonoBruto = widget.perfil['telefono_contacto'];
+    final telefonoBruto = perfilActual['telefono_contacto'];
     if (telefonoBruto == null || telefonoBruto.toString().trim().isEmpty) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -396,10 +528,13 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
       return;
     }
 
-    final String telefonoLimpio = telefonoBruto.toString().replaceAll(
+    String telefonoLimpio = telefonoBruto.toString().replaceAll(
       RegExp(r'[^0-9]'),
       '',
     );
+    if (telefonoLimpio.isNotEmpty && !telefonoLimpio.startsWith('54')) {
+      telefonoLimpio = '549$telefonoLimpio';
+    }
 
     final String mensaje =
         'Hola, vi tu perfil en la app Guía del Norte y me gustaría hacerte una consulta.';
@@ -415,8 +550,9 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
   }
 
   bool _estaAbierto() {
-    final String apertura = widget.perfil['hora_apertura'] ?? '08:00';
-    final String cierre = widget.perfil['hora_cierre'] ?? '18:00';
+    final String apertura = (perfilActual['hora_apertura'] ?? '08:00')
+        .toString();
+    final String cierre = (perfilActual['hora_cierre'] ?? '18:00').toString();
     final now = DateTime.now();
 
     try {
@@ -441,7 +577,7 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
   Future<void> fetchGaleria() async {
     try {
       final url = Uri.parse(
-        'https://guia-norte-backend-q7ah.onrender.com/api/perfiles/${widget.perfil['id']}/galeria',
+        '$_baseUrl/api/perfiles/${perfilActual['id']}/galeria',
       );
       final response = await http.get(url);
       if (response.statusCode == 200) {
@@ -461,7 +597,7 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
       setState(() {
         isFavorite = favoritosStr.any((item) {
           final Map<String, dynamic> fav = json.decode(item);
-          return fav['id'] == widget.perfil['id'];
+          return fav['id'] == perfilActual['id'];
         });
       });
     }
@@ -473,10 +609,10 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
     if (isFavorite) {
       favoritosStr.removeWhere((item) {
         final Map<String, dynamic> fav = json.decode(item);
-        return fav['id'] == widget.perfil['id'];
+        return fav['id'] == perfilActual['id'];
       });
     } else {
-      favoritosStr.add(json.encode(widget.perfil));
+      favoritosStr.add(json.encode(perfilActual));
     }
     await prefs.setStringList('favoritos', favoritosStr);
 
@@ -495,14 +631,14 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
   }
 
   void _compartirPerfil() {
-    final nombre = widget.perfil['nombre_comercial'];
+    final nombre = perfilActual['nombre_comercial'];
     Share.share(
       '¡Te recomiendo a *$nombre* en Tartagal! Encuentra su contacto y reseñas en la app Guía del Norte.',
     );
   }
 
   Future<void> _abrirMapa() async {
-    final direccion = widget.perfil['direccion'];
+    final direccion = perfilActual['direccion'];
     if (direccion == null || direccion.toString().trim().isEmpty) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -526,7 +662,7 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
   Future<void> fetchResenas() async {
     try {
       final url = Uri.parse(
-        'https://guia-norte-backend-q7ah.onrender.com/api/perfiles/${widget.perfil['id']}/resenas',
+        '$_baseUrl/api/perfiles/${perfilActual['id']}/resenas',
       );
       final response = await http.get(url);
       if (response.statusCode == 200) {
@@ -534,6 +670,7 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
           final lista = json.decode(response.body) as List<dynamic>;
           setState(() {
             resenas = lista;
+            perfilActual['total_resenas'] = lista.length;
             widget.perfil['total_resenas'] = lista.length;
             if (lista.isNotEmpty) {
               final suma = lista.fold<double>(
@@ -541,8 +678,9 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
                 (acc, item) =>
                     acc + ((item['calificacion'] ?? 5) as num).toDouble(),
               );
-              widget.perfil['calificacion_promedio'] = (suma / lista.length)
-                  .toStringAsFixed(1);
+              final prom = (suma / lista.length).toStringAsFixed(1);
+              perfilActual['calificacion_promedio'] = prom;
+              widget.perfil['calificacion_promedio'] = prom;
             }
             isLoading = false;
           });
@@ -576,7 +714,7 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
           : _nombreAutorController.text.trim();
 
       final url = Uri.parse(
-        'https://guia-norte-backend-q7ah.onrender.com/api/perfiles/${widget.perfil['id']}/resenas',
+        '$_baseUrl/api/perfiles/${perfilActual['id']}/resenas',
       );
       final response = await http.post(
         url,
@@ -767,18 +905,32 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
   @override
   Widget build(BuildContext context) {
     final bool abierto = _estaAbierto();
-    final int planId = widget.perfil['plan_id'] ?? 1;
+    final int planId = _asInt(perfilActual['plan_id']) == 0
+        ? 1
+        : _asInt(perfilActual['plan_id']);
     final bool esPremium = planId == 3;
+    final bool puedeSuscribirse = planId >= 2;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final String? portadaUrl = widget.perfil['portada_url'];
-    final bool tienePortada =
-        portadaUrl != null && portadaUrl.toString().trim().isNotEmpty;
+
+    final String portadaUrl = (perfilActual['portada_url'] ?? '')
+        .toString()
+        .trim();
+    final bool tienePortada = portadaUrl.isNotEmpty;
+
+    final String sitioWeb = (perfilActual['sitio_web'] ?? '').toString().trim();
+    final String instagram = (perfilActual['instagram'] ?? '')
+        .toString()
+        .trim();
+    final String facebook = (perfilActual['facebook'] ?? '').toString().trim();
+
+    final bool mostrarWeb = planId == 3 && sitioWeb.isNotEmpty;
+    final bool mostrarRedes = instagram.isNotEmpty || facebook.isNotEmpty;
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
         title: Text(
-          widget.perfil['nombre_comercial'],
+          perfilActual['nombre_comercial'] ?? '',
           style: const TextStyle(fontWeight: FontWeight.bold),
         ),
         actions: [
@@ -803,11 +955,12 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
         color: Theme.of(context).primaryColor,
         backgroundColor: Theme.of(context).cardColor,
         onRefresh: () async {
-          await fetchGaleria();
-          await fetchResenas();
-          if (planId != 3) {
-            await _cargarCompetencia();
-          }
+          await Future.wait([
+            _refrescarDatosPerfil(),
+            fetchGaleria(),
+            fetchResenas(),
+            if (planId != 3) _cargarCompetencia(),
+          ]);
         },
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
@@ -815,7 +968,7 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               // ==========================================
-              // CABECERA CON FOTO DE PORTADA PANORÁMICA Y LOGO SUPERPUESTO
+              // CABECERA CON PORTADA CENTRADA 16:9 Y LOGO SUPERPUESTO
               // ==========================================
               Container(
                 color: Theme.of(context).cardColor,
@@ -825,36 +978,44 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
                       clipBehavior: Clip.none,
                       alignment: Alignment.bottomCenter,
                       children: [
-                        // Banner de Portada (175px)
-                        Container(
-                          height: tienePortada ? 175 : 110,
-                          width: double.infinity,
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFF0077B6), Color(0xFF00B4D8)],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
+                        if (tienePortada)
+                          AspectRatio(
+                            aspectRatio: 16 / 9,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                Image.network(
+                                  portadaUrl,
+                                  fit: BoxFit.cover,
+                                  alignment: Alignment.center,
+                                ),
+                                Container(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      colors: [
+                                        Colors.black.withValues(alpha: 0.08),
+                                        Colors.black.withValues(alpha: 0.50),
+                                      ],
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                            image: tienePortada
-                                ? DecorationImage(
-                                    image: NetworkImage(portadaUrl),
-                                    fit: BoxFit.cover,
-                                  )
-                                : null,
-                          ),
-                          child: Container(
-                            decoration: BoxDecoration(
+                          )
+                        else
+                          Container(
+                            height: 115,
+                            width: double.infinity,
+                            decoration: const BoxDecoration(
                               gradient: LinearGradient(
-                                colors: [
-                                  Colors.black.withValues(alpha: 0.1),
-                                  Colors.black.withValues(alpha: 0.55),
-                                ],
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
+                                colors: [Color(0xFF0077B6), Color(0xFF00B4D8)],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
                               ),
                             ),
                           ),
-                        ),
 
                         // Logo Circular Superpuesto
                         Positioned(
@@ -886,10 +1047,17 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
                                       ? const Color(0xFF2A3143)
                                       : Colors.blue[50],
                                   backgroundImage:
-                                      widget.perfil['logo_url'] != null
-                                      ? NetworkImage(widget.perfil['logo_url'])
+                                      (perfilActual['logo_url'] != null &&
+                                          perfilActual['logo_url']
+                                              .toString()
+                                              .isNotEmpty)
+                                      ? NetworkImage(perfilActual['logo_url'])
                                       : null,
-                                  child: widget.perfil['logo_url'] == null
+                                  child:
+                                      (perfilActual['logo_url'] == null ||
+                                          perfilActual['logo_url']
+                                              .toString()
+                                              .isEmpty)
                                       ? Icon(
                                           Icons.store,
                                           size: 40,
@@ -926,7 +1094,7 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
                       child: Column(
                         children: [
                           Text(
-                            widget.perfil['nombre_comercial'],
+                            perfilActual['nombre_comercial'] ?? '',
                             style: TextStyle(
                               fontSize: 24,
                               fontWeight: FontWeight.bold,
@@ -939,11 +1107,13 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
                           ),
 
                           // ==========================================
-                          // LIKES (👍) Y DISLIKES (👎) PARA VALORAR EXPERIENCIA RÁPIDA
+                          // LIKES (👍) Y DISLIKES (👎) ACTUALIZADOS DESDE BD
                           // ==========================================
                           const SizedBox(height: 12),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
+                          Wrap(
+                            alignment: WrapAlignment.center,
+                            spacing: 10,
+                            runSpacing: 8,
                             children: [
                               OutlinedButton.icon(
                                 onPressed: () => _votarReaccion('like'),
@@ -980,7 +1150,6 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 12),
                               OutlinedButton.icon(
                                 onPressed: () => _votarReaccion('dislike'),
                                 icon: Icon(
@@ -1020,9 +1189,9 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
                           ),
 
                           // ==========================================
-                          // CONTADOR DE SUSCRIPTORES Y BOTÓN SUSCRIBIRME (PREMIUM)
+                          // SUSCRIPTORES Y BOTÓN SUSCRIBIRME (PLAN MEDIO Y PREMIUM)
                           // ==========================================
-                          if (esPremium) ...[
+                          if (puedeSuscribirse) ...[
                             const SizedBox(height: 12),
                             Wrap(
                               alignment: WrapAlignment.center,
@@ -1093,8 +1262,8 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
 
                           const SizedBox(height: 20),
 
-                          if (widget.perfil['descripcion'] != null &&
-                              widget.perfil['descripcion']
+                          if (perfilActual['descripcion'] != null &&
+                              perfilActual['descripcion']
                                   .toString()
                                   .trim()
                                   .isNotEmpty) ...[
@@ -1116,7 +1285,7 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
                             Align(
                               alignment: Alignment.centerLeft,
                               child: Text(
-                                widget.perfil['descripcion'],
+                                perfilActual['descripcion'],
                                 style: TextStyle(
                                   fontSize: 15,
                                   height: 1.5,
@@ -1140,7 +1309,7 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
                               ),
                               const SizedBox(width: 8),
                               Text(
-                                '${widget.perfil['calificacion_promedio'] ?? '0.0'} (${widget.perfil['total_resenas'] ?? '0'} opiniones)',
+                                '${perfilActual['calificacion_promedio'] ?? '0.0'} (${perfilActual['total_resenas'] ?? '0'} opiniones)',
                                 style: TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.bold,
@@ -1245,7 +1414,7 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
                                   ),
                                   const SizedBox(height: 8),
                                   Text(
-                                    'Teléfono: ${widget.perfil['telefono_contacto'] ?? 'No disponible'}',
+                                    'Teléfono: ${perfilActual['telefono_contacto'] ?? 'No disponible'}',
                                     style: TextStyle(
                                       fontSize: 16,
                                       fontWeight: FontWeight.bold,
@@ -1332,25 +1501,17 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
                             ],
                           ),
 
-                          if (planId == 3 &&
-                              ((widget.perfil['sitio_web'] != null &&
-                                      widget.perfil['sitio_web']
-                                          .toString()
-                                          .trim()
-                                          .isNotEmpty) ||
-                                  (widget.perfil['instagram'] != null &&
-                                      widget.perfil['instagram']
-                                          .toString()
-                                          .isNotEmpty) ||
-                                  (widget.perfil['facebook'] != null &&
-                                      widget.perfil['facebook']
-                                          .toString()
-                                          .isNotEmpty))) ...[
+                          // ==========================================
+                          // WEB OFICIAL Y REDES SOCIALES (CON LOGOS DE IG Y FB)
+                          // ==========================================
+                          if (mostrarWeb || mostrarRedes) ...[
                             const SizedBox(height: 16),
                             const Divider(color: Colors.grey),
                             const SizedBox(height: 8),
                             Text(
-                              'Web Oficial y Redes',
+                              mostrarWeb
+                                  ? 'Web Oficial y Redes'
+                                  : 'Redes Sociales',
                               style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.bold,
@@ -1362,25 +1523,13 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
                               textAlign: TextAlign.center,
                             ),
                             const SizedBox(height: 12),
-                            if (widget.perfil['sitio_web'] != null &&
-                                widget.perfil['sitio_web']
-                                    .toString()
-                                    .trim()
-                                    .isNotEmpty) ...[
+                            if (mostrarWeb) ...[
                               SizedBox(
                                 width: double.infinity,
                                 height: 46,
                                 child: ElevatedButton.icon(
-                                  onPressed: () {
-                                    String rawUrl = widget.perfil['sitio_web']
-                                        .toString()
-                                        .trim();
-                                    if (!rawUrl.startsWith('http://') &&
-                                        !rawUrl.startsWith('https://')) {
-                                      rawUrl = 'https://$rawUrl';
-                                    }
-                                    _abrirRedSocial(rawUrl);
-                                  },
+                                  onPressed: () =>
+                                      _abrirRedSocial(sitioWeb, 'web'),
                                   icon: const Icon(
                                     Icons.language,
                                     color: Colors.white,
@@ -1403,41 +1552,72 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
                               ),
                               const SizedBox(height: 12),
                             ],
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                if (widget.perfil['instagram'] != null &&
-                                    widget.perfil['instagram']
-                                        .toString()
-                                        .isNotEmpty)
-                                  IconButton(
-                                    onPressed: () => _abrirRedSocial(
-                                      widget.perfil['instagram'],
+                            if (mostrarRedes)
+                              Wrap(
+                                alignment: WrapAlignment.center,
+                                spacing: 12,
+                                runSpacing: 10,
+                                children: [
+                                  if (instagram.isNotEmpty)
+                                    OutlinedButton.icon(
+                                      onPressed: () => _abrirRedSocial(
+                                        instagram,
+                                        'instagram',
+                                      ),
+                                      icon: _buildLogoInstagram(size: 22),
+                                      label: const Text(
+                                        'Instagram',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          color: Color(0xFFDD2A7B),
+                                        ),
+                                      ),
+                                      style: OutlinedButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 16,
+                                          vertical: 10,
+                                        ),
+                                        side: const BorderSide(
+                                          color: Color(0xFFDD2A7B),
+                                          width: 1.3,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            24,
+                                          ),
+                                        ),
+                                      ),
                                     ),
-                                    icon: const Icon(
-                                      Icons.camera_alt,
-                                      color: Colors.purpleAccent,
-                                      size: 32,
+                                  if (facebook.isNotEmpty)
+                                    OutlinedButton.icon(
+                                      onPressed: () =>
+                                          _abrirRedSocial(facebook, 'facebook'),
+                                      icon: _buildLogoFacebook(size: 22),
+                                      label: const Text(
+                                        'Facebook',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          color: Color(0xFF1877F2),
+                                        ),
+                                      ),
+                                      style: OutlinedButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 16,
+                                          vertical: 10,
+                                        ),
+                                        side: const BorderSide(
+                                          color: Color(0xFF1877F2),
+                                          width: 1.3,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            24,
+                                          ),
+                                        ),
+                                      ),
                                     ),
-                                    tooltip: 'Instagram',
-                                  ),
-                                if (widget.perfil['facebook'] != null &&
-                                    widget.perfil['facebook']
-                                        .toString()
-                                        .isNotEmpty)
-                                  IconButton(
-                                    onPressed: () => _abrirRedSocial(
-                                      widget.perfil['facebook'],
-                                    ),
-                                    icon: const Icon(
-                                      Icons.facebook,
-                                      color: Colors.blue,
-                                      size: 32,
-                                    ),
-                                    tooltip: 'Facebook',
-                                  ),
-                              ],
-                            ),
+                                ],
+                              ),
                           ],
                           const SizedBox(height: 16),
                         ],
@@ -1487,7 +1667,7 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
                                 builder: (context) => ReproductorVideoScreen(
                                   videoUrl: item['imagen_url'],
                                   titulo:
-                                      widget.perfil['nombre_comercial'] ??
+                                      perfilActual['nombre_comercial'] ??
                                       'Video',
                                 ),
                               ),
@@ -1755,7 +1935,7 @@ class _PerfilDetalleScreenState extends State<PerfilDetalleScreen> {
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     Text(
-                                      comp['nombre_comercial'],
+                                      comp['nombre_comercial'] ?? '',
                                       style: TextStyle(
                                         fontWeight: FontWeight.bold,
                                         color: Theme.of(context)
